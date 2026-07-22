@@ -370,6 +370,9 @@ class VibeLyricsApp:
         if self._settings_manager.get("start_with_windows", False):
             self._settings_panel._set_windows_startup(True)
             print("  [Startup] Registered in Windows startup")
+        else:
+            self._settings_panel._set_windows_startup(False)
+            print("  [Startup] Auto startup disabled")
 
     # ──────────────────────────────────────────────────────────
     # Signal Handlers
