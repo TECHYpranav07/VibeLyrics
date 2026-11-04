@@ -174,11 +174,23 @@ class SMTCDetector:
 
             # Timeline (position and duration)
             if timeline:
-                # Position and duration are TimeSpan objects (100-nanosecond units)
-                pos = timeline.position
+                pos_sec = timeline.position.total_seconds() if timeline.position else 0.0
+                
+                # Windows SMTC reports timeline.position as of timeline.last_updated_time.
+                # If currently playing, we must add the time elapsed since last_updated_time
+                # so that our position is mathematically exact to the current wall-clock time.
+                if info.is_playing and getattr(timeline, 'last_updated_time', None):
+                    try:
+                        import datetime
+                        now_utc = datetime.datetime.now(datetime.timezone.utc)
+                        elapsed_sec = (now_utc - timeline.last_updated_time).total_seconds()
+                        if 0 <= elapsed_sec < 3600:
+                            pos_sec += elapsed_sec
+                    except Exception:
+                        pass
+
+                info.position_ms = int(pos_sec * 1000)
                 dur = timeline.end_time
-                # Convert to milliseconds
-                info.position_ms = int(pos.total_seconds() * 1000) if pos else 0
                 info.duration_ms = int(dur.total_seconds() * 1000) if dur else 0
 
             return info if info.is_valid else None
@@ -435,10 +447,8 @@ class MediaHandler(QObject):
                     # Fall through to process the auto-detected song
                 else:
                     self._is_playing = media.is_playing
-                    if media.position_ms >= 0 and media.position_ms != self._last_reported_position_ms:
-                        self._last_reported_position_ms = media.position_ms
-                        self._last_position_ms = media.position_ms
-                        self._last_position_time = time.time()
+                    if media.position_ms >= 0:
+                        self._sync_position(media.position_ms)
                     if media.is_playing != self._was_playing:
                         self._was_playing = media.is_playing
                         self.playback_changed.emit(media.is_playing)
@@ -485,11 +495,28 @@ class MediaHandler(QObject):
                 self._last_position_ms = media.position_ms
                 self._last_position_time = time.time()
 
-        # Update position reference if the player reported a new position (seek/skip)
-        if media.position_ms >= 0 and media.position_ms != self._last_reported_position_ms:
-            self._last_reported_position_ms = media.position_ms
-            self._last_position_ms = media.position_ms
-            self._last_position_time = time.time()
+        # Update position reference if the player reported a new position (seek/skip or polling)
+        if media.position_ms >= 0:
+            self._sync_position(media.position_ms)
+
+    def _sync_position(self, reported_position_ms: int):
+        """Update position tracking with smooth jitter-free convergence."""
+        now = time.time()
+        if self._is_playing and self._last_position_time > 0:
+            interpolated = self._last_position_ms + int((now - self._last_position_time) * 1000)
+            diff = abs(reported_position_ms - interpolated)
+            if diff > 600:
+                # Seek/skip or major discrepancy — snap directly
+                self._last_position_ms = reported_position_ms
+                self._last_position_time = now
+            else:
+                # Gentle convergence towards true position, eliminating micro-jitter
+                self._last_position_ms = int(interpolated + (reported_position_ms - interpolated) * 0.35)
+                self._last_position_time = now
+        else:
+            self._last_position_ms = reported_position_ms
+            self._last_position_time = now
+        self._last_reported_position_ms = reported_position_ms
 
     def _update_position(self):
         """

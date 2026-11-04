@@ -259,11 +259,25 @@ class SyncEngine:
             ctx.current = self._lines[index]
 
             # Calculate progress within current line (for karaoke highlighting)
+            # If duration is very long (e.g. guitar solo / interlude > 8s), limit the karaoke
+            # animation duration to a natural singing pace so it doesn't crawl for 20 seconds.
             if ctx.current.duration_ms > 0:
                 elapsed = position_ms - ctx.current.timestamp_ms
-                ctx.progress = max(0.0, min(1.0, elapsed / ctx.current.duration_ms))
+                effective_duration = ctx.current.duration_ms
+                if effective_duration > 8000:
+                    word_count = len(ctx.current.words) if ctx.current.words else 4
+                    effective_duration = min(effective_duration, max(3000, word_count * 600))
+                ctx.progress = max(0.0, min(1.0, elapsed / effective_duration))
             else:
                 ctx.progress = 0.0
+        elif index == -1 and self._lines:
+            # During instrumental intro before line 0 begins
+            ctx.current = LyricLine(
+                timestamp_ms=0,
+                text="♫  ♫  ♫",
+                duration_ms=max(0, self._lines[0].timestamp_ms),
+            )
+            ctx.progress = max(0.0, min(1.0, position_ms / max(1, self._lines[0].timestamp_ms)))
 
         if index > 0:
             ctx.previous = self._lines[index - 1]

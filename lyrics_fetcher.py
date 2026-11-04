@@ -1,13 +1,25 @@
 """
-lyrics_fetcher.py — LRCLIB API Client
+lyrics_fetcher.py — LRCLIB API Client with Smart Fallback Search
 
 Fetches synced (.lrc) and plain lyrics from the free LRCLIB API.
-Runs network requests in a background QThread to prevent UI freezing.
+Runs network requests in a background QThread / worker thread to prevent UI freezing.
+
+Features:
+    - High-accuracy signature matching via /api/get
+    - Standard search via /api/search
+    - Automated Smart Fallback Search: if direct lookup fails (e.g., due to
+      remaster tags, feature tags, soundtrack labels, or composite artists),
+      automatically cleans the title and author/artist part and runs multi-tier
+      scoring search just like a user searching manually.
+    - Automatic Romaji / Pinyin transliteration for non-English songs
+    - In-memory thread-safe caching
 
 API Base URL: https://lrclib.net/api
 No API key required.
 """
 
+import concurrent.futures
+import re
 import requests
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
@@ -18,7 +30,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
 API_BASE = "https://lrclib.net/api"
 USER_AGENT = "VibeLyrics/1.0 (https://github.com/vibelyrics)"
-REQUEST_TIMEOUT = 15  # seconds (increased for slower connections)
+REQUEST_TIMEOUT = 12  # seconds
 
 
 # ──────────────────────────────────────────────────────────────
@@ -38,7 +50,7 @@ class LyricsResult:
         self.is_synced: bool = False     # Whether synced lyrics were found
         self.found: bool = False         # Whether any lyrics were found
         self.error: str = ""             # Error message if fetch failed
-        self.translations: dict = {}     # original text -> English translation
+        self.translations: dict = {}     # original text -> English / Romanized translation
         self.source_lang: str = "en"     # Detected source language
 
     def __repr__(self):
@@ -49,7 +61,7 @@ class LyricsResult:
 
 
 # ──────────────────────────────────────────────────────────────
-# Synchronous API functions (called from worker thread)
+# Synchronous API functions & Shared Connection Pooling
 # ──────────────────────────────────────────────────────────────
 
 def _make_headers() -> dict:
@@ -59,7 +71,7 @@ def _make_headers() -> dict:
         "Accept": "application/json",
     }
 
-# Shared session for connection pooling (reuses TCP connections)
+
 _session: requests.Session = None
 
 def _get_session() -> requests.Session:
@@ -72,10 +84,9 @@ def _get_session() -> requests.Session:
         _session = requests.Session()
         _session.headers.update(_make_headers())
 
-        # Retry up to 3 times on connection/timeout errors with backoff
         retry_strategy = Retry(
             total=3,
-            backoff_factor=1,  # 1s, 2s, 4s delays between retries
+            backoff_factor=1,
             status_forcelist=[429, 500, 502, 503, 504],
             allowed_methods=["GET"],
         )
@@ -88,23 +99,13 @@ def _get_session() -> requests.Session:
 def search_lyrics(title: str, artist: str = "") -> LyricsResult:
     """
     Search for lyrics using the LRCLIB /search endpoint.
-    
-    Tries to find the best match for the given title and artist.
     Prefers results that have synced lyrics.
-    
-    Args:
-        title: Song title
-        artist: Artist name (optional but recommended)
-    
-    Returns:
-        LyricsResult with the best matching lyrics
     """
     result = LyricsResult()
     result.title = title
     result.artist = artist
 
     try:
-        # Build search parameters
         params = {"track_name": title}
         if artist:
             params["artist_name"] = artist
@@ -117,23 +118,19 @@ def search_lyrics(title: str, artist: str = "") -> LyricsResult:
         response.raise_for_status()
 
         data = response.json()
-
         if not data or not isinstance(data, list) or len(data) == 0:
             result.error = "No lyrics found"
             return result
 
-        # Find the best match — prefer entries with synced lyrics
         best = None
         for entry in data:
             if entry.get("syncedLyrics"):
                 best = entry
                 break
         
-        # Fallback to first result if no synced lyrics found
         if best is None:
             best = data[0]
 
-        # Extract lyrics
         result.title = best.get("trackName", title)
         result.artist = best.get("artistName", artist)
         result.album = best.get("albumName", "")
@@ -170,18 +167,7 @@ def get_lyrics_by_signature(
 ) -> LyricsResult:
     """
     Fetch lyrics using the precise /get endpoint (track signature).
-    
-    This is more accurate than search when you have full metadata
-    (e.g., from Spotify/media detection).
-    
-    Args:
-        title: Song title
-        artist: Artist name
-        album: Album name (optional)
-        duration: Song duration in seconds (optional, helps matching)
-    
-    Returns:
-        LyricsResult with fetched lyrics
+    More accurate than search when full metadata matches.
     """
     result = LyricsResult()
     result.title = title
@@ -205,9 +191,7 @@ def get_lyrics_by_signature(
             timeout=REQUEST_TIMEOUT,
         )
 
-        # /get returns 404 if no match — that's OK, we fallback to search
         if response.status_code == 404:
-            # Fallback to search endpoint
             return search_lyrics(title, artist)
 
         response.raise_for_status()
@@ -241,6 +225,198 @@ def get_lyrics_by_signature(
     return result
 
 
+# ──────────────────────────────────────────────────────────────
+# Smart Metadata Cleaning & Automated Fallback Search
+# ──────────────────────────────────────────────────────────────
+
+def clean_title(title: str) -> list[str]:
+    """
+    Generate cleaned candidate titles by removing common music metadata noise
+    (e.g., '(feat. ...)', '- Remastered', '[Live]', '(with ...)', soundtrack tags, etc.).
+    Returns candidate titles ordered from most specific to simplest.
+    """
+    candidates = []
+    t = title.strip()
+    if t:
+        candidates.append(t)
+
+    # 1. Strip featuring tags: (feat. X), [ft. X], feat. X, with X
+    t_no_feat = re.sub(r'(?i)\s*[\(\[\{](?:feat\.?|ft\.?|featuring|with)\s+[^)\]\}]+[\)\]\}]', '', t).strip()
+    t_no_feat = re.sub(r'(?i)\s+(?:feat\.?|ft\.?|featuring|with)\s+.+$', '', t_no_feat).strip()
+    if t_no_feat and t_no_feat not in candidates:
+        candidates.append(t_no_feat)
+
+    # 2. Strip remaster, live, edit, bonus tags
+    noise_pattern = r'(?i)\s*[\(\[\{](?:remaster(?:ed)?(?:\s*\d+)?|live(?:\s+at\s+[^)\]\}]+)?|radio\s+edit|bonus\s+track|deluxe(?:\s+edition)?|anniversary(?:\s+edition)?|album\s+version|original\s+version|extended(?:\s+mix)?|club\s+mix|mono|stereo|explicit|clean|intro|outro)[\)\]\}]'
+    t_no_noise = re.sub(noise_pattern, '', t_no_feat).strip()
+
+    dash_noise = r'(?i)\s*-\s*(?:remaster(?:ed)?(?:\s*\d+)?|live(?:\s+at\s+[^-\n]+)?|radio\s+edit|bonus\s+track|deluxe(?:\s+edition)?|from\s+[^-\n]+|ost|original\s+soundtrack).*$'
+    t_no_noise = re.sub(dash_noise, '', t_no_noise).strip()
+    if t_no_noise and t_no_noise not in candidates:
+        candidates.append(t_no_noise)
+
+    # 3. Strip any trailing - ... or ( ... ) if leaves a reasonable title
+    t_simple = re.sub(r'\s*-\s*.*$', '', t_no_noise).strip()
+    t_simple = re.sub(r'\s*[\(\[\{].*?[\)\]\}]', '', t_simple).strip()
+    if t_simple and t_simple not in candidates and len(t_simple) >= 2:
+        candidates.append(t_simple)
+
+    return candidates
+
+
+def clean_artist(artist: str) -> list[str]:
+    """
+    Generate cleaned candidate artists (e.g. separating composite artists
+    'Artist A, Artist B' into primary artist 'Artist A').
+    """
+    candidates = []
+    a = artist.strip()
+    if a:
+        candidates.append(a)
+
+    # Extract primary artist (before comma, &, feat, ft, /, with, x)
+    primary = re.split(r'(?i)\s*(?:,|\/|&|\bfeat\.?|\bft\.?|\bwith\b|\bx\b|\bvs\.?)\s*', a)[0].strip()
+    if primary and primary not in candidates:
+        candidates.append(primary)
+
+    return candidates
+
+
+def smart_fallback_search(title: str, artist: str, duration: float = 0.0) -> LyricsResult:
+    """
+    Perform an automated multi-tier search for title and author/artist,
+    simulating what a user would do manually when lyrics aren't found directly.
+    
+    1. Strips metadata noise from title and decomposes multi-artist tags.
+    2. Runs targeted and broad queries against LRCLIB.
+    3. Scores and ranks candidates by synced status, duration match, and name similarity.
+    """
+    session = _get_session()
+    titles = clean_title(title)
+    artists = clean_artist(artist)
+
+    all_results = []
+    seen_ids = set()
+
+    # Step 1: Search using clean title + clean artist
+    for t in titles:
+        for a in artists:
+            try:
+                r = session.get(f"{API_BASE}/search", params={"track_name": t, "artist_name": a}, timeout=REQUEST_TIMEOUT)
+                if r.status_code == 200:
+                    for item in r.json():
+                        if item.get("id") and item["id"] not in seen_ids:
+                            seen_ids.add(item["id"])
+                            all_results.append(item)
+            except Exception:
+                pass
+            if any(x.get("syncedLyrics") for x in all_results):
+                break
+        if any(x.get("syncedLyrics") for x in all_results):
+            break
+
+    # Step 2: Try general query 'q={clean_title} {primary_artist}'
+    if not any(x.get("syncedLyrics") for x in all_results):
+        q = f"{titles[-1]} {artists[-1]}".strip()
+        try:
+            r = session.get(f"{API_BASE}/search", params={"q": q}, timeout=REQUEST_TIMEOUT)
+            if r.status_code == 200:
+                for item in r.json():
+                    if item.get("id") and item["id"] not in seen_ids:
+                        seen_ids.add(item["id"])
+                        all_results.append(item)
+        except Exception:
+            pass
+
+    # Step 3: If still nothing, try just the clean title
+    if not any(x.get("syncedLyrics") for x in all_results) and len(titles) > 1:
+        try:
+            r = session.get(f"{API_BASE}/search", params={"track_name": titles[-1]}, timeout=REQUEST_TIMEOUT)
+            if r.status_code == 200:
+                for item in r.json():
+                    if item.get("id") and item["id"] not in seen_ids:
+                        seen_ids.add(item["id"])
+                        all_results.append(item)
+        except Exception:
+            pass
+
+    # Step 4: Rank candidates
+    best_item = None
+    best_score = -1
+
+    for item in all_results:
+        has_synced = bool(item.get("syncedLyrics"))
+        has_plain = bool(item.get("plainLyrics"))
+        if not (has_synced or has_plain):
+            continue
+
+        score = 50 if has_synced else 10
+
+        item_dur = item.get("duration", 0)
+        if duration > 0 and item_dur > 0:
+            diff = abs(item_dur - duration)
+            if diff < 3:
+                score += 35
+            elif diff < 6:
+                score += 20
+            elif diff < 15:
+                score += 10
+            elif diff > 45:
+                score -= 30
+
+        cand_title = item.get("trackName", "").lower()
+        for t in titles:
+            tl = t.lower()
+            if tl == cand_title:
+                score += 25
+                break
+            elif tl in cand_title or cand_title in tl:
+                score += 15
+                break
+
+        cand_artist = item.get("artistName", "").lower()
+        for a in artists:
+            al = a.lower()
+            if al == cand_artist:
+                score += 20
+                break
+            elif al in cand_artist or cand_artist in al:
+                score += 10
+                break
+
+        if score > best_score:
+            best_score = score
+            best_item = item
+
+    res = LyricsResult()
+    res.title = title
+    res.artist = artist
+    res.duration = duration
+
+    if best_item and best_score >= 35:
+        res.title = best_item.get("trackName", title)
+        res.artist = best_item.get("artistName", artist)
+        res.album = best_item.get("albumName", "")
+        res.duration = best_item.get("duration", duration)
+
+        if best_item.get("syncedLyrics"):
+            res.synced_lyrics = best_item["syncedLyrics"]
+            res.is_synced = True
+            res.found = True
+        elif best_item.get("plainLyrics"):
+            res.plain_lyrics = best_item["plainLyrics"]
+            res.is_synced = False
+            res.found = True
+    else:
+        res.error = "No lyrics found after smart search"
+
+    return res
+
+
+# ──────────────────────────────────────────────────────────────
+# Translation & Romanization Engine
+# ──────────────────────────────────────────────────────────────
+
 def _process_translation(result: LyricsResult):
     """Romanize lyrics if needed, mapping original text to romanized text (Romaji, Pinyin, etc.)."""
     try:
@@ -264,41 +440,39 @@ def _process_translation(result: LyricsResult):
         lines_to_translate = [line.text for line in parsed if line.text.strip()]
         
     if lines_to_translate:
-        # De-duplicate lines to minimize API calls
         unique_lines = list(set([l.strip() for l in lines_to_translate if l.strip()]))
         if not unique_lines:
             return
 
-        import concurrent.futures
         session = _get_session()
-        
         translations_map = {}
         detected_languages = []
 
         def fetch_line(text):
             try:
-                r = session.get(
-                    "https://translate.googleapis.com/translate_a/single",
-                    params={
-                        "client": "gtx",
-                        "sl": "auto",
-                        "tl": "en",
-                        "dt": "rm",
-                        "q": text,
-                    },
-                    timeout=5,
-                )
-                if r.status_code == 200:
-                    data = r.json()
-                    if data and data[0] and len(data[0]) > 0:
-                        last_elem = data[0][-1]
-                        if len(last_elem) > 3 and last_elem[3]:
-                            return text, last_elem[3].strip(), data[2]
+                for client in ("dict-chrome-ex", "gtx"):
+                    r = session.get(
+                        "https://translate.googleapis.com/translate_a/single",
+                        params={
+                            "client": client,
+                            "sl": "auto",
+                            "tl": "en",
+                            "dt": "rm",
+                            "q": text,
+                        },
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                        timeout=5,
+                    )
+                    if r.status_code == 200:
+                        data = r.json()
+                        if data and data[0] and len(data[0]) > 0:
+                            last_elem = data[0][-1]
+                            if len(last_elem) > 3 and last_elem[3]:
+                                return text, last_elem[3].strip(), data[2]
                 return text, None, "en"
             except Exception:
                 return text, None, "en"
 
-        # Fetch transliterations in parallel using connection pooling
         with concurrent.futures.ThreadPoolExecutor(max_workers=15) as executor:
             futures = [executor.submit(fetch_line, line) for line in unique_lines]
             for future in concurrent.futures.as_completed(futures):
@@ -308,120 +482,86 @@ def _process_translation(result: LyricsResult):
                 if translit and orig.lower().strip() != translit.lower().strip():
                     translations_map[orig] = translit
 
-        # Determine dominant language
         if detected_languages:
             from collections import Counter
             result.source_lang = Counter(detected_languages).most_common(1)[0][0]
         else:
             result.source_lang = "en"
 
-        # Apply mapped translations if the source language is non-English
         if result.source_lang != "en":
             result.translations = translations_map
 
 
 # ──────────────────────────────────────────────────────────────
-# QThread Worker — runs fetches in background
+# QThread Worker & High-level Fetcher
 # ──────────────────────────────────────────────────────────────
 
 class LyricsFetchWorker(QObject):
     """
     Background worker that fetches lyrics without blocking the UI.
-    
-    Signals:
-        lyrics_ready: Emitted when lyrics are fetched (LyricsResult)
-        error_occurred: Emitted on fetch failure (error message)
     """
     lyrics_ready = pyqtSignal(object)    # Emits LyricsResult
     error_occurred = pyqtSignal(str)     # Emits error message
 
     def __init__(self):
         super().__init__()
-        # In-memory cache: key = "title|artist" → LyricsResult
         self._cache: dict[str, LyricsResult] = {}
 
     def _cache_key(self, title: str, artist: str) -> str:
-        """Generate a cache key from title and artist."""
         return f"{title.lower().strip()}|{artist.lower().strip()}"
 
     @pyqtSlot(str, str, str, float)
     def fetch(self, title: str, artist: str, album: str = "", duration: float = 0.0):
-        """
-        Fetch lyrics for a song (called from the worker thread).
-        
-        Checks cache first, then tries /get endpoint, then /search fallback.
-        
-        Args:
-            title: Song title
-            artist: Artist name
-            album: Album name
-            duration: Song duration in seconds
-        """
         key = self._cache_key(title, artist)
 
-        # Check cache first
         if key in self._cache:
             self.lyrics_ready.emit(self._cache[key])
             return
 
-        # Try precise endpoint first (better accuracy with full metadata)
         if artist:
             result = get_lyrics_by_signature(title, artist, album, duration)
         else:
             result = search_lyrics(title, artist)
 
-        # Translate if needed
-        if result.found:
+        # Smart fallback if direct lookup failed or only found unsynced lyrics
+        if not (result and result.found and result.is_synced):
+            fallback = smart_fallback_search(title, artist, duration)
+            if fallback and fallback.found:
+                if result is None or not result.found or fallback.is_synced:
+                    result = fallback
+
+        if result and result.found:
             _process_translation(result)
 
-        # Cache the result (even failures, to avoid repeated requests)
         self._cache[key] = result
 
-        if result.found:
+        if result and result.found:
             self.lyrics_ready.emit(result)
         else:
-            self.error_occurred.emit(result.error or "No lyrics found")
+            self.error_occurred.emit(result.error if result else "No lyrics found")
 
     def clear_cache(self):
-        """Clear the lyrics cache."""
         self._cache.clear()
 
 
 class LyricsFetcher(QObject):
     """
-    High-level lyrics fetcher that manages the worker thread.
-    
-    Usage:
-        fetcher = LyricsFetcher()
-        fetcher.lyrics_ready.connect(my_handler)
-        fetcher.fetch_lyrics("Bohemian Rhapsody", "Queen")
+    High-level lyrics fetcher that manages worker threads and ensures non-blocking fetches.
     """
     lyrics_ready = pyqtSignal(object)     # Forwards LyricsResult
     error_occurred = pyqtSignal(str)      # Forwards error message
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
-        # Create worker and thread
         self._worker = LyricsFetchWorker()
         self._thread = QThread()
         self._worker.moveToThread(self._thread)
 
-        # Connect worker signals to our signals (forwarding)
         self._worker.lyrics_ready.connect(self.lyrics_ready)
         self._worker.error_occurred.connect(self.error_occurred)
-
-        # Start the thread
         self._thread.start()
 
     def fetch_lyrics(self, title: str, artist: str = "", album: str = "", duration: float = 0.0):
-        """
-        Request lyrics fetch (non-blocking).
-        
-        The result will be emitted via the lyrics_ready signal.
-        """
-        # Use QMetaObject.invokeMethod equivalent — direct call since worker is on another thread
-        # We use a signal-slot mechanism for thread safety
         from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
         QMetaObject.invokeMethod(
             self._worker,
@@ -435,15 +575,12 @@ class LyricsFetcher(QObject):
 
     def fetch_lyrics_direct(self, title: str, artist: str = "", album: str = "", duration: float = 0.0):
         """
-        Alternative fetch method using a simpler thread approach.
-        Creates a one-shot thread for each fetch request.
-        Marshals results back to the main thread via signals.
+        Runs a parallel multi-tiered fetch in a background thread.
         """
         import threading
 
         def _do_fetch():
             key = self._worker._cache_key(title, artist)
-            # Check cache first (fast path)
             if key in self._worker._cache:
                 result = self._worker._cache[key]
                 if result.found:
@@ -451,8 +588,6 @@ class LyricsFetcher(QObject):
                 else:
                     self.error_occurred.emit(result.error or "No lyrics found")
                 return
-
-            import concurrent.futures
 
             result = None
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
@@ -463,24 +598,27 @@ class LyricsFetcher(QObject):
 
                 for future in concurrent.futures.as_completed(futures):
                     res = future.result()
-                    if res and res.found:
+                    if res and res.found and res.is_synced:
                         result = res
-                        # Cancel remaining (though ThreadPoolExecutor doesn't strictly cancel running threads,
-                        # it stops waiting for the other ones since we break)
                         break
+                    elif res and res.found and result is None:
+                        result = res
+
+            # If not found or only unsynced, run smart fallback
+            if not (result and result.found and result.is_synced):
+                fallback = smart_fallback_search(title, artist, duration)
+                if fallback and fallback.found:
+                    if result is None or not result.found or fallback.is_synced:
+                        result = fallback
 
             if result is None:
-                # If neither succeeded, just take the result of the search (even if it's an error)
                 result = search_lyrics(title, artist)
 
-            # Translate if needed
             if result.found:
                 _process_translation(result)
 
-            # Cache the result
             self._worker._cache[key] = result
 
-            # Emit signals (they'll be delivered cross-thread via Qt's auto-connection)
             if result.found:
                 self.lyrics_ready.emit(result)
             else:
@@ -490,10 +628,8 @@ class LyricsFetcher(QObject):
         thread.start()
 
     def clear_cache(self):
-        """Clear the lyrics cache."""
         self._worker.clear_cache()
 
     def cleanup(self):
-        """Clean up the worker thread on shutdown."""
         self._thread.quit()
         self._thread.wait(3000)

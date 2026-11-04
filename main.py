@@ -476,7 +476,7 @@ class VibeLyricsApp:
 
     def _on_lyrics_ready(self, result: LyricsResult):
         """Called when lyrics are fetched from LRCLIB."""
-        print(f"[App] Lyrics ready: synced={result.is_synced}")
+        print(f"[App] Lyrics ready: synced={result.is_synced}, match='{result.title}' by '{result.artist}'")
 
         if result.is_synced and result.synced_lyrics:
             lines = parse_lrc(result.synced_lyrics)
@@ -488,6 +488,15 @@ class VibeLyricsApp:
                         line.translation = result.translations[line_s]
             self._sync_engine.load_lyrics(lines, is_synced=True)
             self._overlay.set_lyrics_list(lines, is_synced=True)
+
+            # Show playing status
+            if self._current_track:
+                self._overlay.set_status(f"♫ {self._current_track.artist} — {self._current_track.title}")
+            else:
+                self._overlay.set_status(f"♫ {result.artist} — {result.title}")
+
+            # Immediately refresh display
+            self._sync_tick()
         elif result.plain_lyrics:
             lines = parse_plain_lyrics(result.plain_lyrics)
             # Map translations if present
@@ -499,6 +508,7 @@ class VibeLyricsApp:
             self._sync_engine.load_lyrics(lines, is_synced=False)
             self._overlay.set_lyrics_list(lines, is_synced=False)
             self._overlay.show_plain_lyrics_message()
+            self._sync_tick()
         else:
             self._overlay.show_no_lyrics(result.title, result.artist)
 
