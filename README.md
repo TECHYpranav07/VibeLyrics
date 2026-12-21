@@ -4,7 +4,7 @@ A desktop application that displays floating live lyrics on top of **any screen,
 
 Built with **Python** and **PyQt6** with a modern **glassmorphism** UI inspired by Spotify Lyrics and Musixmatch.
 
-![VibeLyrics Preview](assets/preview.png)
+![VibeLyrics Demo](assets/preview.gif)
 
 ---
 
