@@ -29,7 +29,7 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(base_path, relative_path)
 
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import QTimer, Qt, QObject, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QIcon, QPixmap, QImage, QPainter, QColor, QAction, QFont, QLinearGradient, QBrush
 
 from overlay import OverlayWindow
@@ -110,7 +110,7 @@ def apply_dark_theme(app: QApplication):
 # Keyboard Shortcuts (global, via keyboard library)
 # ──────────────────────────────────────────────────────────────
 
-class GlobalShortcuts:
+class GlobalShortcuts(QObject):
     """
     Registers global keyboard shortcuts using the `keyboard` library.
     Runs the listener in a background thread.
@@ -124,7 +124,15 @@ class GlobalShortcuts:
         Ctrl+Shift+T — Toggle click-through
     """
 
+    _requested = pyqtSignal(object)
+
+    @pyqtSlot(object)
+    def _dispatch(self, action):
+        action()
+
     def __init__(self, app_controller: 'VibeLyricsApp'):
+        super().__init__()
+        self._requested.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
         self._app = app_controller
         self._registered = False
 
@@ -133,14 +141,14 @@ class GlobalShortcuts:
         try:
             import keyboard as kb
 
-            kb.add_hotkey('ctrl+shift+h', self._app.toggle_overlay)
-            kb.add_hotkey('ctrl+shift+up', self._app.increase_font)
-            kb.add_hotkey('ctrl+shift+down', self._app.decrease_font)
-            kb.add_hotkey('ctrl+alt+page down', self._app.decrease_offset)
-            kb.add_hotkey('ctrl+alt+page up', self._app.increase_offset)
-            kb.add_hotkey('ctrl+shift+l', self._app.show_settings)
-            kb.add_hotkey('ctrl+shift+m', self._app.toggle_mini_mode)
-            kb.add_hotkey('ctrl+shift+t', self._app.toggle_click_through)
+            kb.add_hotkey('ctrl+shift+h', lambda: self._requested.emit(self._app.toggle_overlay))
+            kb.add_hotkey('ctrl+shift+up', lambda: self._requested.emit(self._app.increase_font))
+            kb.add_hotkey('ctrl+shift+down', lambda: self._requested.emit(self._app.decrease_font))
+            kb.add_hotkey('ctrl+alt+page down', lambda: self._requested.emit(self._app.decrease_offset))
+            kb.add_hotkey('ctrl+alt+page up', lambda: self._requested.emit(self._app.increase_offset))
+            kb.add_hotkey('ctrl+shift+l', lambda: self._requested.emit(self._app.show_settings))
+            kb.add_hotkey('ctrl+shift+m', lambda: self._requested.emit(self._app.toggle_mini_mode))
+            kb.add_hotkey('ctrl+shift+t', lambda: self._requested.emit(self._app.toggle_click_through))
 
             self._registered = True
             print("[Shortcuts] Global shortcuts registered")
@@ -404,7 +412,7 @@ class VibeLyricsApp:
             self._overlay.reset_theme_colors()
 
         # Auto-show overlay when a song is detected
-        if not self._overlay.isVisible():
+        if not self._overlay.manually_hidden and not self._overlay.isVisible():
             self._overlay.show()
 
         # Fetch new lyrics
@@ -471,7 +479,7 @@ class VibeLyricsApp:
                     f"♫ {self._current_track.artist} — {self._current_track.title}"
                 )
                 # Auto-show overlay when playback resumes
-                if not self._overlay.isVisible():
+                if not self._overlay.manually_hidden and not self._overlay.isVisible():
                     self._overlay.show()
 
     def _on_lyrics_ready(self, result: LyricsResult):
@@ -525,16 +533,13 @@ class VibeLyricsApp:
         """Handle manual search from settings panel."""
         print(f"[App] Manual search: {artist} - {title}")
 
-        # Set manual mode on media handler
+        # set_manual_song emits song_changed, which starts the fetch.
         self._media_handler.set_manual_song(title, artist)
-
-        # Fetch lyrics
-        self._sync_engine.clear()
-        self._lyrics_fetcher.fetch_lyrics_direct(title=title, artist=artist)
 
     def _on_manual_clear(self):
         """Exit manual lyric mode and resume media auto-detection."""
         print("[App] Manual search cleared. Resuming auto-detection...")
+        self._lyrics_fetcher.invalidate_requests()
         self._media_handler.clear_manual()
 
     # ──────────────────────────────────────────────────────────

@@ -500,8 +500,7 @@ class LyricsFetchWorker(QObject):
     """
     Background worker that fetches lyrics without blocking the UI.
     """
-    lyrics_ready = pyqtSignal(object)    # Emits LyricsResult
-    error_occurred = pyqtSignal(str)     # Emits error message
+    completed = pyqtSignal(int, str, object)
 
     def __init__(self):
         super().__init__()
@@ -510,12 +509,12 @@ class LyricsFetchWorker(QObject):
     def _cache_key(self, title: str, artist: str) -> str:
         return f"{title.lower().strip()}|{artist.lower().strip()}"
 
-    @pyqtSlot(str, str, str, float)
-    def fetch(self, title: str, artist: str, album: str = "", duration: float = 0.0):
+    @pyqtSlot(int, str, str, str, float)
+    def fetch(self, generation: int, title: str, artist: str, album: str = "", duration: float = 0.0):
         key = self._cache_key(title, artist)
 
         if key in self._cache:
-            self.lyrics_ready.emit(self._cache[key])
+            self.completed.emit(generation, key, self._cache[key])
             return
 
         if artist:
@@ -533,12 +532,7 @@ class LyricsFetchWorker(QObject):
         if result and result.found:
             _process_translation(result)
 
-        self._cache[key] = result
-
-        if result and result.found:
-            self.lyrics_ready.emit(result)
-        else:
-            self.error_occurred.emit(result.error if result else "No lyrics found")
+        self.completed.emit(generation, key, result)
 
     def clear_cache(self):
         self._cache.clear()
@@ -557,20 +551,37 @@ class LyricsFetcher(QObject):
         self._thread = QThread()
         self._worker.moveToThread(self._thread)
 
-        self._worker.lyrics_ready.connect(self.lyrics_ready)
-        self._worker.error_occurred.connect(self.error_occurred)
+        self._generation = 0
+        self._worker.completed.connect(self._on_completed)
         self._thread.start()
+
+    def invalidate_requests(self):
+        self._generation += 1
+
+    @pyqtSlot(int, str, object)
+    def _on_completed(self, generation, key, result):
+        # Check on the Qt thread before updating either the cache or the UI.
+        if generation != self._generation:
+            return
+        if result is not None:
+            self._worker._cache[key] = result
+        if result and result.found:
+            self.lyrics_ready.emit(result)
+        else:
+            self.error_occurred.emit((result and result.error) or "No lyrics found")
 
     def fetch_lyrics(self, title: str, artist: str = "", album: str = "", duration: float = 0.0):
         from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
+        self.invalidate_requests()
         QMetaObject.invokeMethod(
             self._worker,
             "fetch",
             Qt.ConnectionType.QueuedConnection,
+            Q_ARG(int, self._generation),
             Q_ARG(str, title),
             Q_ARG(str, artist),
             Q_ARG(str, album),
-            Q_ARG(str, str(duration)),
+            Q_ARG(float, float(duration)),
         )
 
     def fetch_lyrics_direct(self, title: str, artist: str = "", album: str = "", duration: float = 0.0):
@@ -579,14 +590,14 @@ class LyricsFetcher(QObject):
         """
         import threading
 
+        self.invalidate_requests()
+        generation = self._generation
+        key = self._worker._cache_key(title, artist)
+        cached = self._worker._cache.get(key)
+
         def _do_fetch():
-            key = self._worker._cache_key(title, artist)
-            if key in self._worker._cache:
-                result = self._worker._cache[key]
-                if result.found:
-                    self.lyrics_ready.emit(result)
-                else:
-                    self.error_occurred.emit(result.error or "No lyrics found")
+            if cached is not None:
+                self._worker.completed.emit(generation, key, cached)
                 return
 
             result = None
@@ -617,19 +628,16 @@ class LyricsFetcher(QObject):
             if result.found:
                 _process_translation(result)
 
-            self._worker._cache[key] = result
-
-            if result.found:
-                self.lyrics_ready.emit(result)
-            else:
-                self.error_occurred.emit(result.error or "No lyrics found")
+            self._worker.completed.emit(generation, key, result)
 
         thread = threading.Thread(target=_do_fetch, daemon=True)
         thread.start()
 
     def clear_cache(self):
+        self.invalidate_requests()
         self._worker.clear_cache()
 
     def cleanup(self):
+        self.invalidate_requests()
         self._thread.quit()
         self._thread.wait(3000)

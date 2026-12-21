@@ -546,6 +546,7 @@ class OverlayWindow(QWidget):
         self._resize_start_size = QSize()
         self._animations_enabled = True
         self._auto_hide = True
+        self.manually_hidden = False
         self._is_idle = False
         self._accent_color = QColor("#7C3AED")
         self._glow_color = QColor("#1E1B4B")
@@ -1174,7 +1175,8 @@ class OverlayWindow(QWidget):
 
     def toggle_visibility(self):
         """Toggle overlay visibility."""
-        if self.isVisible():
+        self.manually_hidden = self.isVisible()
+        if self.manually_hidden:
             self.hide()
             self.visibility_changed.emit(False)
         else:
@@ -1183,6 +1185,8 @@ class OverlayWindow(QWidget):
 
     def show(self):
         """Show the overlay."""
+        if self.manually_hidden:
+            return
         super().show()
         self.visibility_changed.emit(True)
 

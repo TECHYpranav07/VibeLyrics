@@ -12,7 +12,7 @@ Built with **Python** and **PyQt6** with a modern **glassmorphism** UI inspired 
 
 **No Python required!** Just click, extract, and run.
 
-1. **[🚀 Click here to Download VibeLyrics_v1.0.0_Windows.zip (Direct Download)](VibeLyrics_v1.0.0_Windows.zip?raw=true)**
+1. **[Download the Windows ZIP from the latest release](https://github.com/TECHYpranav07/VibeLyrics/releases/latest)**
 2. Extract the ZIP folder to any directory.
 3. Run **`VibeLyrics.exe`**.
 4. That's it! 🎉
@@ -23,12 +23,17 @@ Built with **Python** and **PyQt6** with a modern **glassmorphism** UI inspired 
 
 ## ✨ Features
 
+**Privacy** — When romanization is enabled, VibeLyrics sends lyric lines to Google for transliteration.
+
 | Feature | Description |
 |---------|-------------|
 | 🪟 **Floating Overlay** | Transparent, frameless, always-on-top window |
 | 🎤 **Live Lyrics Sync** | Real-time synced lyrics with `.lrc` timestamp parsing |
 | 🔍 **Auto Detection** | Detects currently playing song from Spotify, YouTube, VLC, etc. |
 | 🌐 **LRCLIB API** | Free lyrics from [lrclib.net](https://lrclib.net) — no API key needed |
+| Dynamic themes | Match overlay colors to album art |
+| Romanization | Display lyrics in Latin script |
+| Timing offset | Adjust lyric timing for each track |
 | 🎨 **Glassmorphism UI** | Dark translucent panel with gradient background |
 | ✍️ **Karaoke Mode** | Progressive word highlighting on the current line |
 | ⚙️ **Settings Panel** | Font, colors, opacity, alignment, and behavior controls |
@@ -196,7 +201,7 @@ This will:
 
 ## 📄 License
 
-MIT License — feel free to modify and share!
+VibeLyrics is licensed under the [GNU GPLv3](LICENSE). This project uses PyQt6 under its GPLv3 license.
 
 ---
 
