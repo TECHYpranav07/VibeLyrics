@@ -35,7 +35,7 @@ BUILD_DIR = os.path.join(PROJECT_DIR, "build")
 OUTPUT_DIR = os.path.join(DIST_DIR, "VibeLyrics")
 
 APP_NAME = "VibeLyrics"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.3"
 
 
 # ──────────────────────────────────────────────────────────────
