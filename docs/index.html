@@ -1,142 +1,133 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VibeLyrics — Floating Synced Lyrics &amp; 1-Click Romanization for Windows</title>
-  <meta name="description" content="Sing along to Japanese, Korean, Hindi, Arabic, Russian, and Chinese songs without leaving your game or browser. Free, GPLv3 Windows floating lyrics overlay for Spotify, YouTube, VLC, and more.">
-  <link rel="icon" type="image/png" href="./assets/icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VibeLyrics — Floating synced lyrics for Windows</title>
+  <meta name="description" content="Keep lyrics over your Windows apps while you work or play. Try a floating overlay and pronunciation in six languages. Free and open source.">
+  <meta name="theme-color" content="#0a1026">
+  <link rel="canonical" href="https://techypranav07.github.io/VibeLyrics/">
+  <meta property="og:title" content="VibeLyrics — Your lyrics, everywhere.">
+  <meta property="og:description" content="A free floating lyrics overlay for Windows. Try the interactive preview and sing along in six languages.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://techypranav07.github.io/VibeLyrics/">
+  <meta property="og:image" content="https://techypranav07.github.io/VibeLyrics/assets/share.jpg">
+  <meta property="og:image:alt" content="VibeLyrics floating over a sunset cityscape">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/icon.png">
+  <link rel="preload" href="./assets/blue-hour.webp" as="image">
   <link rel="stylesheet" href="./styles.css">
+  <script src="./preview.js" defer></script>
 </head>
-<body>
-  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
-  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
-
-  <header class="site-header container">
-    <a class="brand" href="./">
-      <img src="./assets/icon.png" alt="VibeLyrics icon" width="36" height="36">
-      <span>VibeLyrics</span>
-    </a>
-    <nav class="nav-links" aria-label="Primary">
-      <a href="#features">Features</a>
-      <a href="#install">Install</a>
-      <a href="#privacy">Privacy</a>
-      <a class="nav-gh" href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a>
-    </nav>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="icons">
+    <symbol id="wave" viewBox="0 0 36 36"><path d="M3 15v6m6-12v18m6-23v28m6-21v14m6-18v22m6-15v8" stroke="currentColor" stroke-width="3.9" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 0a12 12 0 0 0-3.79 23.38c.6.11.82-.26.82-.58v-2.2c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.27c0 .32.22.7.83.58A12 12 0 0 0 12 0Z"/></symbol>
+    <symbol id="windows" viewBox="0 0 20 20"><path fill="currentColor" d="M0 0h9.3v9.3H0zm10.7 0H20v9.3h-9.3zM0 10.7h9.3V20H0zm10.7 0H20V20h-9.3z"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4q0-2 2-1l13 8q1.5 1 0 2L8 21q-2 1-2-1Z" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></symbol>
+    <symbol id="skip" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5q0-2 2-1l11 7q1.5 1 0 2L5 20q-2 1-2-1Zm15 0a1.5 1.5 0 0 1 3 0v14a1.5 1.5 0 0 1-3 0Z"/></symbol>
+    <symbol id="mini" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3" stroke="currentColor" stroke-width="1.8" fill="none"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </svg>
+  <a class="skip" href="#demo">Skip to interactive preview</a>
+  <header>
+    <div class="wrap bar">
+      <a class="logo" href="#top"><svg aria-hidden="true"><use href="#wave"/></svg>VibeLyrics</a>
+      <nav aria-label="Main"><a href="#features">Features</a><a href="#languages">Languages</a><a href="#faq">FAQ</a></nav>
+      <a class="git" href="https://github.com/TECHYpranav07/VibeLyrics"><svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg aria-hidden="true" class="up"><use href="#arrow"/></svg></a>
+    </div>
   </header>
-
-  <main class="container">
-    <section class="hero">
-      <div class="hero-copy">
-        <span class="pill">Free &amp; Open Source (GPLv3) · Windows 10 / 11</span>
-        <h1>Your lyrics.<br><span class="gradient-text">Over every window.</span></h1>
-        <p class="hero-sub">
-          Sing along to Japanese, Korean, Hindi, Arabic, Russian, and Chinese songs without leaving your game or browser — live synced lyrics with built-in <strong>1-click Romanization</strong> floating over Spotify, YouTube, VLC, and more. No plugins or API keys required.
-        </p>
-
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">
-            Get it on Microsoft Store
-          </a>
-          <a class="btn btn-secondary" href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">
-            Download Portable ZIP
-          </a>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="intro">
+        <h1 id="headline">Your lyrics, <em>everywhere.</em></h1>
+        <p>Synced lyrics that float over your Windows apps. <br>Keep working, gaming, or browsing without switching tabs.</p>
+        <div class="actions">
+          <a class="button primary" href="https://apps.microsoft.com/detail/9P5G48TPPQDN"><svg aria-hidden="true"><use href="#windows"/></svg>Get for Windows</a>
+          <a class="button secondary" href="./assets/demo.mp4" id="watch"><svg aria-hidden="true"><use href="#play"/></svg>Watch demo</a>
         </div>
-
-        <p class="cta-meta">Free &amp; Microsoft-signed (zero SmartScreen warning) · Automatic updates · Also available on <a href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a></p>
+        <div class="meta">Free &amp; open source <span>·</span> Windows 10 &amp; 11</div>
       </div>
-
-      <div class="hero-media">
-        <div class="demo-frame">
-          <img src="./assets/demo.gif" alt="VibeLyrics floating synced lyrics overlay demo on Windows" loading="eager">
-        </div>
+      <div class="stage" id="demo">
+        <section id="player" aria-label="Silent interactive lyrics preview">
+          <div class="toolbar">
+            <div class="track"><div class="cover"></div><div><strong>Ultraviolet</strong><small>Night Atlas</small></div></div>
+            <div class="transport">
+              <button id="prev" aria-label="Previous lyric" title="Previous lyric"><svg class="back"><use href="#skip"/></svg></button>
+              <button id="toggle" aria-label="Play silent preview"><svg><use href="#play"/></svg></button>
+              <button id="next" aria-label="Next lyric" title="Next lyric"><svg><use href="#skip"/></svg></button>
+            </div>
+            <div class="tools">
+              <button id="style" aria-label="Change lyric color" title="Change lyric color"><span></span></button>
+              <button id="compact" aria-pressed="false" aria-label="Mini mode" title="Mini mode"><svg><use href="#mini"/></svg></button>
+              <button id="move" title="Drag or use arrow keys to move. Enter to reset." aria-label="Move player with arrow keys, press Enter to reset"><svg viewBox="0 0 16 24" fill="currentColor"><circle cx="5" cy="6" r="1.6"/><circle cx="11" cy="6" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11" cy="12" r="1.6"/><circle cx="5" cy="18" r="1.6"/><circle cx="11" cy="18" r="1.6"/></svg></button>
+            </div>
+          </div>
+          <div class="verse"><div id="before">The city lights are drifting by</div><div id="current">We paint the sky in ultraviolet</div><div id="after">And let the morning find us here</div></div>
+          <div class="timeline"><span id="elapsed">0:08</span><input type="range" min="0" max="47.99" value="8" step=".01" aria-label="Preview position"><span>0:48</span></div>
+        </section>
+        <div class="hint"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m3 3 17 7-7 3-3 7Z"/><path d="m14 14 6 6"/></svg>Silent preview <span>·</span> Drag the dots to move</div>
       </div>
     </section>
-
-    <section id="features" class="section">
-      <h2>Built for how you actually listen</h2>
-      <div class="grid">
-        <article class="card">
-          <h3>Works across every player</h3>
-          <p>Automatically detects what's playing via Windows SMTC — Spotify, YouTube in Chrome/Edge, VLC, Apple Music, and more — no browser extensions or client patching.</p>
-        </article>
-        <article class="card">
-          <h3>1-Click Romanization (<code>Aa</code>)</h3>
-          <p>Original script + pronunciation side by side for Japanese, Korean, Hindi, Arabic, Russian, and Chinese. Non-blocking delivery shows lyrics immediately with zero plugins.</p>
-        </article>
-        <article class="card">
-          <h3>Click-Through &amp; Mini Mode</h3>
-          <p>Stay locked in on a single monitor. Toggle click-through (<code>Ctrl+Shift+T</code>) or compact Mini Mode (<code>Ctrl+Shift+M</code>) so clicks pass straight through to your game or editor.</p>
-        </article>
-        <article class="card">
-          <h3>Zero dead-ends on misses</h3>
-          <p>When a track isn't found automatically, recover in one click with <strong>Search</strong>, <strong>Open LRC</strong> (local UTF-8 / UTF-16 files), or <strong>Retry</strong> — keeping your live playback clock intact.</p>
-        </article>
-        <article class="card">
-          <h3>Playback Controls &amp; Hover Dim</h3>
-          <p>Skip or pause (<code>⏮ ⏯ ⏭</code>) right on the hover toolbar, fade lyrics under your cursor when clicking through, snap cleanly to screen edges, and remember positions per app.</p>
-        </article>
-        <article class="card">
-          <h3>Themes, Karaoke &amp; Lyric Cards</h3>
-          <p>Switch between <code>Midnight</code>, <code>Minimal</code>, <code>Neon</code>, <code>Focus</code>, and <code>Album art</code> presets (or save custom looks), launch fullscreen karaoke mode, and export shareable <code>.png</code> lyric cards.</p>
-        </article>
-        <article class="card">
-          <h3>Per-track timing offset</h3>
-          <p>Dial lyrics forward or back (<code>Ctrl+Alt+PgUp</code> / <code>PgDown</code>) and VibeLyrics remembers the exact offset per song automatically.</p>
-        </article>
+    <div class="compat wrap"><span>Works with</span><b>Spotify</b><b>YouTube</b><b>Apple Music</b><b>VLC</b><span>and more</span></div>
+    <section class="wrap section" id="features">
+      <div class="label">The overlay</div>
+      <h2>Stay in your <em>flow.</em></h2>
+      <div class="tour">
+        <div class="choices" role="group" aria-label="Choose a feature illustration">
+          <button aria-pressed="true" data-image="01_hero_floating_overlay" data-alt="Floating lyrics with hover playback controls above a code editor">Keep your place<span>Move the overlay to a corner. Pause or skip from the lyrics without leaving your editor.</span></button>
+          <button aria-pressed="false" data-image="05_clickthrough_mini_gamer" data-alt="Mini mode and hover fade over a game">Make room for work<span>Switch to one line, fade on hover, or let clicks pass through to the app underneath.</span></button>
+          <button aria-pressed="false" data-image="02_romanization_aa" data-alt="Illustration comparing Japanese text with its pronunciation in Latin letters">Sing along by ear<span>Turn on Aa to see pronunciation above the original line. Try the six languages below.</span></button>
+          <button aria-pressed="false" data-image="03_recovery_search_lrc" data-alt="Manual lyrics search by song and artist, with local LRC import">Find the right version<span>Search by title and artist or open a local .lrc file. Save a timing adjustment for just this track.</span></button>
+          <button aria-pressed="false" data-image="04_themes_presets_cards" data-alt="Five lyric themes and an illustrated lyric card">Make it yours<span>Pick a theme, match the album art, go fullscreen for karaoke, or save a lyric card as a PNG.</span></button>
+        </div>
+        <button class="shot" aria-label="Enlarge feature illustration"><img width="1920" height="1080" alt="Floating lyrics with hover playback controls above a code editor" loading="lazy" src="./assets/01_hero_floating_overlay.webp"></button>
       </div>
     </section>
-
-    <section id="install" class="section">
-      <h2>Install in seconds</h2>
-      <div class="install-grid">
-        <div class="card">
-          <h3>Microsoft Store (Recommended)</h3>
-          <ol class="steps">
-            <li>Open <a href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">VibeLyrics on the Microsoft Store</a>.</li>
-            <li>Click <strong>Get</strong> — Microsoft-signed with <strong>zero SmartScreen warning</strong> and automatic updates.</li>
-            <li>Launch VibeLyrics and play any song.</li>
-          </ol>
-        </div>
-        <div class="card">
-          <h3>Portable ZIP &amp; Package Managers</h3>
-          <p class="cmd-label">Direct ZIP (extract &amp; run <code>VibeLyrics.exe</code>):</p>
-          <p><a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">Download Latest Portable ZIP (GitHub Releases)</a></p>
-          <p class="cmd-label">Scoop (available now):</p>
-          <pre><code>scoop bucket add techypranav07 https://github.com/TECHYpranav07/scoop-bucket
-scoop install techypranav07/vibelyrics</code></pre>
-          <p class="cmd-label">WinGet (awaiting Microsoft moderator merge — PR <a href="https://github.com/microsoft/winget-pkgs/pull/519524" target="_blank" rel="noopener">#519524</a>):</p>
-          <pre><code>winget install TECHYpranav07.VibeLyrics</code></pre>
-        </div>
+    <section id="languages" class="wrap section language">
+      <div>
+        <div class="label">One-click romanization</div>
+        <h2>Know the tune?<br><em>Try the words.</em></h2>
+        <p>Choose a language and tap <strong>Aa</strong> to see how the words sound in Latin letters. The original stays in view.</p>
       </div>
-
-      <div class="trust-box">
-        <strong>About the Windows SmartScreen prompt (Portable ZIP only):</strong>
-        <p>
-          The Microsoft Store version has <strong>no SmartScreen warning</strong>. For the standalone portable ZIP from GitHub Releases, Windows may show <em>“Windows protected your PC”</em> because the indie ZIP isn't separately code-signed — click <strong>More info → Run anyway</strong>, or install from the <a href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">Microsoft Store</a>. Full GPLv3 source code and release SHA-256 checksums are published on <a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>.
-        </p>
+      <div class="sandbox">
+        <div class="picker">
+          <select id="language" aria-label="Sample language"><option>Japanese</option><option>Korean</option><option>Hindi</option><option>Arabic</option><option>Russian</option><option>Chinese</option></select>
+          <button id="aa" aria-label="Show pronunciation" aria-pressed="false">Aa</button>
+        </div>
+        <div class="example" aria-live="polite"><strong id="reading" hidden></strong><span id="script" lang="ja" dir="auto">青い空に歌う</span></div>
+        <small>Offline preview with sample lines</small>
       </div>
     </section>
-
-    <section id="privacy" class="section">
-      <h2>Transparent Privacy</h2>
-      <div class="card privacy-card">
-        <ul>
-          <li><strong>LRCLIB (default):</strong> Sends only track title, artist, album, and duration to <a href="https://lrclib.net" target="_blank" rel="noopener">lrclib.net</a> to fetch lyrics — no account or API key.</li>
-          <li><strong>Romanization (<code>Aa</code>):</strong> Only when enabled, non-Latin lyric lines are sent to Google for transliteration. When disabled, zero requests are made. Local <code>.lrc</code> files stay local on import.</li>
-          <li><strong>Optional NetEase fallback:</strong> Disabled by default. Enable in Settings only if you want extra Japanese/Korean/Chinese coverage.</li>
-        </ul>
-      </div>
+    <section class="wrap section faq" id="faq">
+      <div class="label">FAQ</div><h2>Good to <em>know.</em></h2>
+      <details id="install"><summary>How do I start listening?</summary>
+        <p>Install VibeLyrics from the <a href="https://apps.microsoft.com/detail/9P5G48TPPQDN">Microsoft Store</a> on Windows 10 or 11. Open the app, play a song in a supported player and wait for the overlay. You don’t need a VibeLyrics account, plugin or API key.</p>
+        <p>Prefer a portable copy? Get the 64-bit Windows ZIP from <a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest">GitHub Releases</a>. Extract it and open <code>VibeLyrics.exe</code>. The portable build is unsigned. If Microsoft Defender SmartScreen displays a warning, use the Store version instead.</p>
+        <p>For Scoop, add the <a href="https://github.com/TECHYpranav07/scoop-bucket">project bucket</a> first.</p>
+        <pre>scoop bucket add techypranav07 https://github.com/TECHYpranav07/scoop-bucket
+scoop install techypranav07/vibelyrics</pre>
+        <p>WinGet is <a href="https://github.com/microsoft/winget-pkgs/pull/519524">pending review</a>. Use the Store or GitHub release for now.</p>
+      </details>
+      <details><summary>Which players work?</summary><p>VibeLyrics reads Windows media sessions from players like Spotify, YouTube in Chrome or Edge, Apple Music and VLC. Detection depends on the player sharing track details with Windows. The website preview is silent and uses sample lyrics.</p></details>
+      <details><summary>What if the lyrics are missing or out of sync?</summary><p>Try Search with the song title and artist, Retry, or Open LRC to load your own timed lyrics. Press <kbd>Ctrl + Alt + Page Up</kbd> or <kbd>Page Down</kbd> with the same modifiers to adjust the saved timing for that song.</p></details>
+      <details><summary>How do I keep the overlay out of the way?</summary><p>Use <kbd>Ctrl + Shift + M</kbd> for mini mode, <kbd>Ctrl + Shift + T</kbd> to toggle click-through, or <kbd>Ctrl + Shift + H</kbd> to hide and show the overlay.</p></details>
+      <details id="privacy"><summary>What data leaves my computer?</summary><p>The Windows app uses track details such as title, artist, album and duration to look up lyrics on <a href="https://lrclib.net">LRCLIB</a>. NetEase is an optional fallback, off by default. Enabling Aa sends non-Latin lyric lines to Google for transliteration. Importing an LRC file reads it locally.</p><p>This page uses local examples and has no analytics scripts. You can inspect the <a href="https://github.com/TECHYpranav07/VibeLyrics">source code</a>.</p></details>
+    </section>
+    <section class="finish">
+      <h2>Bring your lyrics <em>along.</em></h2>
+      <div class="actions"><a class="button primary" href="https://apps.microsoft.com/detail/9P5G48TPPQDN"><svg aria-hidden="true"><use href="#windows"/></svg>Get for Windows</a><a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" class="button secondary">Portable ZIP <svg aria-hidden="true" class="up"><use href="#arrow"/></svg></a></div>
     </section>
   </main>
-
-  <footer class="site-footer container">
-    <p>
-      VibeLyrics is free and open source under the <a href="https://github.com/TECHYpranav07/VibeLyrics/blob/master/LICENSE" target="_blank" rel="noopener">GNU GPLv3</a> ·
-      <a href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a> ·
-      <a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">Releases</a> ·
-      <a href="https://github.com/TECHYpranav07/VibeLyrics/issues" target="_blank" rel="noopener">Report an Issue</a>
-    </p>
-  </footer>
+  <footer class="wrap"><a class="logo" href="#top"><svg aria-hidden="true"><use href="#wave"/></svg>VibeLyrics</a><a href="#install">Install</a><a href="#privacy">Privacy</a><a href="https://github.com/TECHYpranav07/VibeLyrics/blob/master/LICENSE">GPLv3</a><a href="https://github.com/TECHYpranav07/VibeLyrics/issues">Report an issue</a></footer>
+  <dialog id="viewer" aria-label="VibeLyrics preview">
+    <button class="close" aria-label="Close preview"><svg><use href="#close"/></svg></button>
+    <video controls playsinline preload="none" src="./assets/demo.mp4" aria-label="Silent 15-second animation showing Aa and mini mode" hidden></video>
+    <img alt="" hidden>
+  </dialog>
 </body>
 </html>

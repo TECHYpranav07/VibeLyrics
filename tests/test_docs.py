@@ -12,7 +12,8 @@ class TestDocsLandingPage(unittest.TestCase):
     def test_docs_files_exist(self):
         self.assertTrue(INDEX_HTML.is_file(), "docs/index.html missing")
         self.assertTrue((DOCS_DIR / "styles.css").is_file(), "docs/styles.css missing")
-        self.assertTrue((DOCS_DIR / "assets" / "demo.gif").is_file(), "docs/assets/demo.gif missing")
+        for asset in ("preview.js", "assets/demo.mp4", "assets/share.jpg", "assets/blue-hour.webp"):
+            self.assertTrue((DOCS_DIR / asset).is_file(), f"Missing site asset: {asset}")
         self.assertTrue((DOCS_DIR / "assets" / "icon.png").is_file(), "docs/assets/icon.png missing")
 
     def test_relative_assets_resolve_and_no_parent_traversal(self):
@@ -22,6 +23,9 @@ class TestDocsLandingPage(unittest.TestCase):
 
         refs = re.findall(r'(?:href|src)="(\./[^"]+)"', html)
         self.assertGreaterEqual(len(refs), 3)
+        gallery = re.findall(r'data-image="([^"]+)"', html)
+        self.assertEqual(len(set(gallery)), 5)
+        refs.extend(f"./assets/{name}.webp" for name in gallery)
         for ref in refs:
             clean = ref.split("#", 1)[0].split("?", 1)[0]
             if clean in ("./", ""):
@@ -34,7 +38,8 @@ class TestDocsLandingPage(unittest.TestCase):
         self.assertIn("https://apps.microsoft.com/detail/9P5G48TPPQDN", html)
         self.assertIn("https://github.com/TECHYpranav07/VibeLyrics/releases/latest", html)
         self.assertIn("SmartScreen", html)
-        self.assertIn("winget install TECHYpranav07.VibeLyrics", html)
+        self.assertIn("https://github.com/microsoft/winget-pkgs/pull/519524", html)
+        self.assertNotIn("winget install TECHYpranav07.VibeLyrics", html)
         self.assertIn("scoop install techypranav07/vibelyrics", html)
         self.assertIn("GPLv3", html)
 
