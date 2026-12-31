@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VibeLyrics — Floating Synced Lyrics &amp; 1-Click Romanization for Windows</title>
+  <meta name="description" content="Sing along to Japanese, Korean, Hindi, Arabic, Russian, and Chinese songs without leaving your game or browser. Free, GPLv3 Windows floating lyrics overlay for Spotify, YouTube, VLC, and more.">
+  <link rel="icon" type="image/png" href="./assets/icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <header class="site-header container">
+    <a class="brand" href="./">
+      <img src="./assets/icon.png" alt="VibeLyrics icon" width="36" height="36">
+      <span>VibeLyrics</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#privacy">Privacy</a>
+      <a class="nav-gh" href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="pill">Free &amp; Open Source (GPLv3) · Windows 10 / 11</span>
+        <h1>Your lyrics.<br><span class="gradient-text">Over every window.</span></h1>
+        <p class="hero-sub">
+          Sing along to Japanese, Korean, Hindi, Arabic, Russian, and Chinese songs without leaving your game or browser — live synced lyrics with built-in <strong>1-click Romanization</strong> floating over Spotify, YouTube, VLC, and more. No plugins or API keys required.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">
+            Get it on Microsoft Store
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">
+            Download Portable ZIP
+          </a>
+        </div>
+
+        <p class="cta-meta">Free &amp; Microsoft-signed (zero SmartScreen warning) · Automatic updates · Also available on <a href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a></p>
+      </div>
+
+      <div class="hero-media">
+        <div class="demo-frame">
+          <img src="./assets/demo.gif" alt="VibeLyrics floating synced lyrics overlay demo on Windows" loading="eager">
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <h2>Built for how you actually listen</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Works across every player</h3>
+          <p>Automatically detects what's playing via Windows SMTC — Spotify, YouTube in Chrome/Edge, VLC, Apple Music, and more — no browser extensions or client patching.</p>
+        </article>
+        <article class="card">
+          <h3>1-Click Romanization (<code>Aa</code>)</h3>
+          <p>Original script + pronunciation side by side for Japanese, Korean, Hindi, Arabic, Russian, and Chinese. Non-blocking delivery shows lyrics immediately with zero plugins.</p>
+        </article>
+        <article class="card">
+          <h3>Click-Through &amp; Mini Mode</h3>
+          <p>Stay locked in on a single monitor. Toggle click-through (<code>Ctrl+Shift+T</code>) or compact Mini Mode (<code>Ctrl+Shift+M</code>) so clicks pass straight through to your game or editor.</p>
+        </article>
+        <article class="card">
+          <h3>Zero dead-ends on misses</h3>
+          <p>When a track isn't found automatically, recover in one click with <strong>Search</strong>, <strong>Open LRC</strong> (local UTF-8 / UTF-16 files), or <strong>Retry</strong> — keeping your live playback clock intact.</p>
+        </article>
+        <article class="card">
+          <h3>Playback Controls &amp; Hover Dim</h3>
+          <p>Skip or pause (<code>⏮ ⏯ ⏭</code>) right on the hover toolbar, fade lyrics under your cursor when clicking through, snap cleanly to screen edges, and remember positions per app.</p>
+        </article>
+        <article class="card">
+          <h3>Themes, Karaoke &amp; Lyric Cards</h3>
+          <p>Switch between <code>Midnight</code>, <code>Minimal</code>, <code>Neon</code>, <code>Focus</code>, and <code>Album art</code> presets (or save custom looks), launch fullscreen karaoke mode, and export shareable <code>.png</code> lyric cards.</p>
+        </article>
+        <article class="card">
+          <h3>Per-track timing offset</h3>
+          <p>Dial lyrics forward or back (<code>Ctrl+Alt+PgUp</code> / <code>PgDown</code>) and VibeLyrics remembers the exact offset per song automatically.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <h2>Install in seconds</h2>
+      <div class="install-grid">
+        <div class="card">
+          <h3>Microsoft Store (Recommended)</h3>
+          <ol class="steps">
+            <li>Open <a href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">VibeLyrics on the Microsoft Store</a>.</li>
+            <li>Click <strong>Get</strong> — Microsoft-signed with <strong>zero SmartScreen warning</strong> and automatic updates.</li>
+            <li>Launch VibeLyrics and play any song.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>Portable ZIP &amp; Package Managers</h3>
+          <p class="cmd-label">Direct ZIP (extract &amp; run <code>VibeLyrics.exe</code>):</p>
+          <p><a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">Download Latest Portable ZIP (GitHub Releases)</a></p>
+          <p class="cmd-label">Scoop (available now):</p>
+          <pre><code>scoop bucket add techypranav07 https://github.com/TECHYpranav07/scoop-bucket
+scoop install techypranav07/vibelyrics</code></pre>
+          <p class="cmd-label">WinGet (awaiting Microsoft moderator merge — PR <a href="https://github.com/microsoft/winget-pkgs/pull/519524" target="_blank" rel="noopener">#519524</a>):</p>
+          <pre><code>winget install TECHYpranav07.VibeLyrics</code></pre>
+        </div>
+      </div>
+
+      <div class="trust-box">
+        <strong>About the Windows SmartScreen prompt (Portable ZIP only):</strong>
+        <p>
+          The Microsoft Store version has <strong>no SmartScreen warning</strong>. For the standalone portable ZIP from GitHub Releases, Windows may show <em>“Windows protected your PC”</em> because the indie ZIP isn't separately code-signed — click <strong>More info → Run anyway</strong>, or install from the <a href="https://apps.microsoft.com/detail/9P5G48TPPQDN" target="_blank" rel="noopener">Microsoft Store</a>. Full GPLv3 source code and release SHA-256 checksums are published on <a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="privacy" class="section">
+      <h2>Transparent Privacy</h2>
+      <div class="card privacy-card">
+        <ul>
+          <li><strong>LRCLIB (default):</strong> Sends only track title, artist, album, and duration to <a href="https://lrclib.net" target="_blank" rel="noopener">lrclib.net</a> to fetch lyrics — no account or API key.</li>
+          <li><strong>Romanization (<code>Aa</code>):</strong> Only when enabled, non-Latin lyric lines are sent to Google for transliteration. When disabled, zero requests are made. Local <code>.lrc</code> files stay local on import.</li>
+          <li><strong>Optional NetEase fallback:</strong> Disabled by default. Enable in Settings only if you want extra Japanese/Korean/Chinese coverage.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <p>
+      VibeLyrics is free and open source under the <a href="https://github.com/TECHYpranav07/VibeLyrics/blob/master/LICENSE" target="_blank" rel="noopener">GNU GPLv3</a> ·
+      <a href="https://github.com/TECHYpranav07/VibeLyrics" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/TECHYpranav07/VibeLyrics/releases/latest" target="_blank" rel="noopener">Releases</a> ·
+      <a href="https://github.com/TECHYpranav07/VibeLyrics/issues" target="_blank" rel="noopener">Report an Issue</a>
+    </p>
+  </footer>
+</body>
+</html>

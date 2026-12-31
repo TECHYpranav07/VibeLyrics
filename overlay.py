@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import (
     Qt, QPropertyAnimation, QEasingCurve, QPoint, QRect, QSize,
     pyqtSignal, QParallelAnimationGroup, QSequentialAnimationGroup,
-    QTimer, pyqtProperty,
+    QTimer, pyqtProperty, QSignalBlocker,
 )
 from PyQt6.QtGui import (
     QPainter, QColor, QPainterPath, QFont, QLinearGradient,
@@ -41,14 +41,16 @@ class ClickableLyricRow(QFrame):
     """A clickable row in the lyrics sync list."""
     clicked = pyqtSignal(int)  # Emits timestamp_ms
 
-    def __init__(self, line: LyricLine, index: int, parent=None):
+    def __init__(self, line: LyricLine, index: int, parent=None, is_synced: bool = True):
         super().__init__(parent)
         self.line = line
         self.index = index
         self.timestamp_ms = line.timestamp_ms
+        self._is_synced = is_synced
         self._is_current = False
 
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if self._is_synced:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFrameShape(QFrame.Shape.NoFrame)
 
         # Layout
@@ -56,7 +58,7 @@ class ClickableLyricRow(QFrame):
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(10)
 
-        # Format timestamp: mm:ss
+        # Format timestamp: mm:ss (only for synced lyrics)
         total_seconds = line.timestamp_ms // 1000
         minutes = total_seconds // 60
         seconds = total_seconds % 60
@@ -66,6 +68,7 @@ class ClickableLyricRow(QFrame):
         self.time_label.setStyleSheet(
             "color: rgba(255, 255, 255, 0.4); font-size: 11px; font-family: 'Consolas', 'Courier New', monospace;"
         )
+        self.time_label.setVisible(self._is_synced)
         layout.addWidget(self.time_label)
 
         # Text layout (original + translation)
@@ -80,14 +83,22 @@ class ClickableLyricRow(QFrame):
         self.text_label.setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: 500;")
         text_layout.addWidget(self.text_label)
 
-        if line.translation and line.text:
-            self.sub_label = QLabel(line.text, text_widget)
-            self.sub_label.setWordWrap(True)
-            self.sub_label.setStyleSheet("color: rgba(255, 255, 255, 0.5); font-size: 10px;")
-            text_layout.addWidget(self.sub_label)
+        self.text_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sub_label = QLabel(text_widget)
+        self.sub_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sub_label.setWordWrap(True)
+        self.sub_label.setStyleSheet("color: rgba(255, 255, 255, 0.5); font-size: 10px;")
+        text_layout.addWidget(self.sub_label)
 
         layout.addWidget(text_widget, stretch=1)
+        self.refresh_translation(True)
         self.update_style()
+
+    def refresh_translation(self, enabled):
+        translation = self.line.translation if enabled else None
+        self.text_label.setText(translation or self.line.text)
+        self.sub_label.setText(self.line.text if translation else "")
+        self.sub_label.setVisible(bool(translation))
 
     def set_current(self, is_current: bool):
         if self._is_current != is_current:
@@ -123,7 +134,7 @@ class ClickableLyricRow(QFrame):
             )
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self._is_synced and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.timestamp_ms)
             event.accept()
         else:
@@ -203,6 +214,13 @@ class LyricLabel(QWidget):
 
     def set_text(self, text: str, translation: str = "", animate: bool = True):
         """Update the displayed text with optional animation."""
+        translation = translation or ""
+        if (text, translation) == getattr(self, "_target", ("", "")):
+            return
+        self._target = (text, translation)
+        for animation in getattr(self, "_current_anim", ()):
+            animation.stop()
+        self._opacity_effect.setOpacity(self._base_opacity)
         if text == self._text and translation == self._translation:
             return
 
@@ -214,6 +232,13 @@ class LyricLabel(QWidget):
             self._karaoke_progress = 0.0
             self._update_font_metrics()
             self.update()
+
+    def update_translation(self, translations):
+        text, _ = getattr(self, "_target", (self._text, self._translation))
+        if text in translations:
+            progress = self._karaoke_progress
+            self.set_text(text, translations[text], animate=False)
+            self._karaoke_progress = progress
 
     def _animate_text_change(self, new_text: str, new_translation: str):
         """Animate the transition between lyric lines."""
@@ -263,6 +288,8 @@ class LyricLabel(QWidget):
 
     def set_font_size(self, size: int):
         """Update the font size."""
+        if self._font_size == size:
+            return
         self._font_size = size
         self._update_font_metrics()
         self.update()
@@ -296,9 +323,9 @@ class LyricLabel(QWidget):
         
         height = metrics.height() + 12
         if hasattr(self, '_translation') and self._translation and getattr(self, '_translation_enabled', True):
-            trans_font = QFont(self._font_family, int(self._font_size * scale * 0.7))
+            trans_font = QFont(self._font_family, max(6, int(self._font_size * scale * 0.52)))
             trans_metrics = QFontMetrics(trans_font)
-            height += trans_metrics.height() + 6
+            height += trans_metrics.height() + 3
             
         self.setMinimumHeight(height)
 
@@ -341,8 +368,9 @@ class LyricLabel(QWidget):
         if hasattr(self, '_translation') and self._translation and getattr(self, '_translation_enabled', True):
             # Render bilingual: Romanization on top (primary), original on bottom (secondary)
             
-            # Setup primary font (large, bold for current line) and calculate primary text (Romanization)
-            prim_font = QFont(font) # Copy parent font configuration
+            # Setup primary font (same base size as single-line mode) and calculate primary text (Romanization)
+            prim_font = QFont(self._font_family, base_size)
+            prim_font.setWeight(QFont.Weight.Bold if self._role == "current" else QFont.Weight.Normal)
             prim_text = self._translation
             
             # Auto-fit primary text (Romanization) to width
@@ -357,8 +385,8 @@ class LyricLabel(QWidget):
                 prim_width = prim_metrics.horizontalAdvance(prim_text)
                 
             # Setup secondary font (smaller, normal weight) and calculate secondary text (original Japanese)
-            sec_scale = scale * 0.7
-            sec_base_size = int(self._font_size * sec_scale)
+            sec_scale = scale * 0.52
+            sec_base_size = max(6, int(self._font_size * sec_scale))
             sec_font = QFont(self._font_family, sec_base_size)
             sec_font.setWeight(QFont.Weight.Normal)
             sec_text = self._text
@@ -375,11 +403,11 @@ class LyricLabel(QWidget):
                 sec_width = sec_metrics.horizontalAdvance(sec_text)
                 
             # Total text block height
-            total_height = prim_metrics.height() + sec_metrics.height() + 6
+            total_height = prim_metrics.height() + sec_metrics.height() + 3
             start_y = rect.y() + (rect.height() - total_height) // 2
             
             prim_rect = QRect(rect.x(), start_y, rect.width(), prim_metrics.height())
-            sec_rect = QRect(rect.x(), start_y + prim_metrics.height() + 6, rect.width(), sec_metrics.height())
+            sec_rect = QRect(rect.x(), start_y + prim_metrics.height() + 3, rect.width(), sec_metrics.height())
             
             # --- Draw Primary Text (Romanization / Translation) ---
             painter.setFont(prim_font)
@@ -526,6 +554,11 @@ class OverlayWindow(QWidget):
     visibility_changed = pyqtSignal(bool)
     settings_requested = pyqtSignal()
     lyric_line_clicked = pyqtSignal(int)
+    search_requested = pyqtSignal()
+    open_lrc_requested = pyqtSignal()
+    retry_requested = pyqtSignal()
+    romanization_toggled = pyqtSignal(bool)
+    first_run_dismissed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -553,6 +586,7 @@ class OverlayWindow(QWidget):
         self._base_font_size = DEFAULT_FONT_SIZE
         self._lyric_rows = []
         self._raw_lyric_lines = []
+        self._translation_enabled = True
 
         # Enable mouse tracking for hover events
         self.setMouseTracking(True)
@@ -609,6 +643,36 @@ class OverlayWindow(QWidget):
         left_layout.addWidget(self._curr_label, stretch=2)
         left_layout.addWidget(self._next_label)
 
+        self._recovery_bar = QWidget()
+        actions = QHBoxLayout(self._recovery_bar)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addStretch()
+        for caption, signal in (("Search", self.search_requested),
+                                ("Open LRC", self.open_lrc_requested),
+                                ("Retry", self.retry_requested)):
+            button = QPushButton(caption)
+            button.setStyleSheet(self._get_normal_btn_style())
+            button.clicked.connect(signal)
+            actions.addWidget(button)
+        actions.addStretch()
+        left_layout.addWidget(self._recovery_bar)
+        self._recovery_bar.hide()
+
+        self._first_run_tip = QWidget()
+        tip_layout = QHBoxLayout(self._first_run_tip)
+        tip_layout.setContentsMargins(4, 2, 4, 2)
+        tip = QLabel("Play a song to get started. VibeLyrics auto-detects Spotify, YouTube, VLC & more. "
+                     "Use Aa for romanization, or Ctrl+Shift+T / tray icon to exit click-through.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #ddd6fe; font-size: 12px;")
+        tip_layout.addWidget(tip, 1)
+        dismiss = QPushButton("Got it")
+        dismiss.setStyleSheet(self._get_normal_btn_style())
+        dismiss.clicked.connect(self.dismiss_first_run_tip)
+        tip_layout.addWidget(dismiss)
+        left_layout.addWidget(self._first_run_tip)
+        self._first_run_tip.hide()
+
         # Status bar
         self._status_bar = StatusBar(self)
         left_layout.addWidget(self._status_bar)
@@ -638,19 +702,39 @@ class OverlayWindow(QWidget):
         layout.setAlignment(Qt.AlignmentFlag.AlignRight)
 
         # Buttons
+        import studio
+        self.media_handler = None
+        self.transport = []
+        for symbol, tooltip, action in (
+            ("⏮", "Previous track", "previous"),
+            ("⏯", "Play or pause", "play_pause"),
+            ("⏭", "Next track", "next"),
+        ):
+            button = QPushButton(symbol, self._toolbar)
+            button.setToolTip(tooltip)
+            button.setFixedWidth(36)
+            button.clicked.connect(
+                lambda checked, name=action: studio.dispatch_playback(name, self.media_handler)
+            )
+            self.transport.append(button)
+
+        self._btn_romanization = QPushButton("Aa", self._toolbar)
+        self._btn_romanization.setCheckable(True)
+        self._btn_romanization.setToolTip("Show romanized lyrics")
+        self._btn_romanization.toggled.connect(self.romanization_toggled)
         self._btn_list = QPushButton("📋 Lyrics List", self._toolbar)
         self._btn_settings = QPushButton("⚙ Settings", self._toolbar)
         self._btn_close = QPushButton("✕ Hide", self._toolbar)
 
         btn_style = self._get_normal_btn_style()
-        for btn in (self._btn_list, self._btn_settings, self._btn_close):
+        for btn in (*self.transport, self._btn_romanization, self._btn_list, self._btn_settings, self._btn_close):
             btn.setStyleSheet(btn_style)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             layout.addWidget(btn)
 
         self._btn_list.clicked.connect(self._toggle_lyric_list)
-        self._btn_settings.clicked.connect(self.settings_requested.emit)
-        self._btn_close.clicked.connect(self.hide)
+        self._btn_settings.clicked.connect(self.settings_requested)
+        self._btn_close.clicked.connect(self.toggle_visibility)
 
         self._toolbar.hide()
 
@@ -715,6 +799,8 @@ class OverlayWindow(QWidget):
 
     def set_lyrics_list(self, lines: list[LyricLine], is_synced: bool):
         """Populate the scrollable lyric list with the given lines."""
+        if lines:
+            self.hide_no_lyrics()
         # Clear existing rows
         for row in self._lyric_rows:
             self._list_layout.removeWidget(row)
@@ -722,9 +808,9 @@ class OverlayWindow(QWidget):
         self._lyric_rows.clear()
         self._raw_lyric_lines = lines
 
-        if not is_synced or not lines:
+        if not lines:
             self._lyric_list_widget.setEnabled(False)
-            placeholder = QLabel("No synced lyrics available for manual sync.", self._list_container)
+            placeholder = QLabel("No lyrics available.", self._list_container)
             placeholder.setStyleSheet("color: rgba(255, 255, 255, 0.4); font-size: 11px; font-style: italic; padding: 10px;")
             self._list_layout.insertWidget(0, placeholder)
             self._lyric_rows.append(placeholder)
@@ -732,10 +818,21 @@ class OverlayWindow(QWidget):
 
         self._lyric_list_widget.setEnabled(True)
 
+        offset = 0
+        if not is_synced:
+            banner = QLabel("Plain lyrics (unsynced — scroll to read all lines).", self._list_container)
+            banner.setWordWrap(True)
+            banner.setStyleSheet("color: rgba(255, 255, 255, 0.55); font-size: 11px; font-style: italic; padding: 6px 8px;")
+            self._list_layout.insertWidget(0, banner)
+            self._lyric_rows.append(banner)
+            offset = 1
+
         for i, line in enumerate(lines):
-            row = ClickableLyricRow(line, i, self._list_container)
-            row.clicked.connect(self.lyric_line_clicked.emit)
-            self._list_layout.insertWidget(i, row)
+            row = ClickableLyricRow(line, i, self._list_container, is_synced=is_synced)
+            row.refresh_translation(self._translation_enabled)
+            if is_synced:
+                row.clicked.connect(self.lyric_line_clicked.emit)
+            self._list_layout.insertWidget(i + offset, row)
             self._lyric_rows.append(row)
 
     def _scroll_to_widget(self, widget: QWidget):
@@ -778,7 +875,7 @@ class OverlayWindow(QWidget):
                 border-color: rgba(124, 58, 237, 0.5);
                 color: #FFFFFF;
             }
-            QPushButton:pressed {
+            QPushButton:checked, QPushButton:pressed {
                 background: rgba(124, 58, 237, 0.5);
             }
         """
@@ -798,7 +895,7 @@ class OverlayWindow(QWidget):
                 background: rgba(124, 58, 237, 0.5);
                 border-color: rgba(124, 58, 237, 0.7);
             }
-            QPushButton:pressed {
+            QPushButton:checked, QPushButton:pressed {
                 background: rgba(124, 58, 237, 0.7);
             }
         """
@@ -918,6 +1015,7 @@ class OverlayWindow(QWidget):
         Args:
             context: The current lyric context from the sync engine
         """
+        self.hide_no_lyrics()
         animate = self._animations_enabled
 
         # Previous line
@@ -937,6 +1035,7 @@ class OverlayWindow(QWidget):
 
         # Karaoke progress
         self._curr_label.set_karaoke_progress(context.progress)
+        self._scale_fonts()
 
         # Update row highlights in the scroll list
         current_idx = context.current_index
@@ -969,14 +1068,55 @@ class OverlayWindow(QWidget):
         self._prev_label.set_text("", animate=False)
         self._next_label.set_text("", animate=False)
 
-    def show_no_lyrics(self, title: str = "", artist: str = ""):
-        """Show a message when no lyrics are found."""
-        if title:
-            self._curr_label.set_text(f"No lyrics found for \"{title}\"", animate=False)
-        else:
-            self._curr_label.set_text("No lyrics found", animate=False)
-        self._prev_label.set_text("", animate=False)
-        self._next_label.set_text("Try searching manually in settings", animate=False)
+    def show_no_lyrics(self, title: str = "", artist: str = "", error_kind: str = "not_found"):
+        messages = {
+            "not_found": ("No matching lyrics", "Check the spelling or open a local file."),
+            "network": ("Network unavailable", "Check your connection and retry."),
+            "timeout": ("Request timed out", "Try again or open a local file."),
+            "instrumental": ("Instrumental track", "The provider marked this track as instrumental."),
+        }
+        heading, hint = messages.get(error_kind, messages["not_found"])
+        self._prev_label.set_text(" — ".join(filter(None, (artist, title))), animate=False)
+        self._curr_label.set_text(heading, animate=False)
+        self._next_label.set_text(hint, animate=False)
+        self._recovery_bar.show()
+        self._fit_controls()
+
+    def hide_no_lyrics(self):
+        if not self._recovery_bar.isHidden():
+            self._recovery_bar.hide()
+            self._fit_controls()
+
+    def _fit_controls(self):
+        # Reserve space for transient controls even in single-line mode.
+        extra = sum(w.sizeHint().height() + 4 for w in
+                    (self._toolbar, self._recovery_bar, self._first_run_tip) if not w.isHidden())
+        self.setMinimumHeight((70 if self._is_mini_mode else 145) + extra)
+        self._scale_fonts()
+
+    def show_first_run_tip(self):
+        self._first_run_tip.show()
+        self._fit_controls()
+        self.show()
+
+    def dismiss_first_run_tip(self):
+        if not self._first_run_tip.isHidden():
+            self._first_run_tip.hide()
+            self._fit_controls()
+            self.first_run_dismissed.emit()
+
+    def set_romanization_checked(self, enabled: bool):
+        with QSignalBlocker(self._btn_romanization):
+            self._btn_romanization.setChecked(enabled)
+
+    def update_translations(self, translations: dict[str, str]):
+        for row in self._lyric_rows:
+            if isinstance(row, ClickableLyricRow) and row.line.text in translations:
+                row.line.translation = translations[row.line.text]
+                row.refresh_translation(self._translation_enabled)
+        for label in (self._prev_label, self._curr_label, self._next_label):
+            label.update_translation(translations)
+        self._scale_fonts()
 
     def show_plain_lyrics_message(self):
         """Inform user that only plain (unsynced) lyrics are available."""
@@ -993,7 +1133,9 @@ class OverlayWindow(QWidget):
 
     def _scale_fonts(self):
         """Scale font sizes dynamically based on window height."""
-        ratio = self.height() / 180.0
+        extra = sum(w.sizeHint().height() + 4 for w in
+                    (self._toolbar, self._recovery_bar, self._first_run_tip) if not w.isHidden())
+        ratio = max(0, self.height() - extra) / 180.0
         scaled_size = max(10, int(self._base_font_size * ratio))
         self._prev_label.set_font_size(scaled_size)
         self._curr_label.set_font_size(scaled_size)
@@ -1062,9 +1204,16 @@ class OverlayWindow(QWidget):
         self._prev_label.set_translation_enabled(enabled)
         self._curr_label.set_translation_enabled(enabled)
         self._next_label.set_translation_enabled(enabled)
+        self._scale_fonts()
+        for row in self._lyric_rows:
+            if isinstance(row, ClickableLyricRow):
+                row.refresh_translation(enabled)
 
     def set_always_on_top(self, enabled: bool):
         """Toggle always-on-top behavior."""
+        if self._always_on_top == enabled:
+            return
+        visible = self.isVisible()
         self._always_on_top = enabled
         flags = self.windowFlags()
         if enabled:
@@ -1072,7 +1221,8 @@ class OverlayWindow(QWidget):
         else:
             flags &= ~Qt.WindowType.WindowStaysOnTopHint
         self.setWindowFlags(flags)
-        self.show()  # Required after changing window flags
+        if visible:
+            self.show()
 
     def set_auto_hide(self, enabled: bool):
         """Enable auto-hide when no music is playing."""
@@ -1088,6 +1238,11 @@ class OverlayWindow(QWidget):
         When enabled, mouse clicks pass through the overlay to the window below.
         """
         self._click_through = enabled
+        if enabled:
+            self._toolbar.hide()
+            self._fit_controls()
+        if QApplication.platformName() != "windows":
+            return
         try:
             import ctypes
             from ctypes import wintypes
@@ -1129,6 +1284,7 @@ class OverlayWindow(QWidget):
             self._status_bar.show()
             self.setMinimumSize(400, 120)
             self.resize(800, 220)
+        self._fit_controls()
 
     # ──────────────────────────────────────────────────────────
     # Mouse Events (Drag to move & hover toolbar)
@@ -1138,11 +1294,13 @@ class OverlayWindow(QWidget):
         """Show hover controls when mouse enters."""
         if not self._click_through:
             self._toolbar.show()
+            self._fit_controls()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         """Hide hover controls when mouse leaves."""
         self._toolbar.hide()
+        self._fit_controls()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
@@ -1160,6 +1318,8 @@ class OverlayWindow(QWidget):
 
     def mouseReleaseEvent(self, event):
         """Handle mouse release to stop dragging."""
+        if self._dragging and hasattr(self, "studio"):
+            self.studio.place()
         self._dragging = False
         event.accept()
 
@@ -1178,10 +1338,8 @@ class OverlayWindow(QWidget):
         self.manually_hidden = self.isVisible()
         if self.manually_hidden:
             self.hide()
-            self.visibility_changed.emit(False)
         else:
             self.show()
-            self.visibility_changed.emit(True)
 
     def show(self):
         """Show the overlay."""
@@ -1196,7 +1354,7 @@ class OverlayWindow(QWidget):
         self.visibility_changed.emit(False)
 
     def auto_hide_idle(self):
-        """Hide overlay when no music is playing (if auto-hide enabled)."""
+        """Hide the overlay when no media session is active."""
         if self._auto_hide:
             self._is_idle = True
             self.hide()

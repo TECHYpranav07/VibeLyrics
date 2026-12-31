@@ -120,19 +120,21 @@ class SMTCDetector:
                 self._loop = None
             return None
 
+    @staticmethod
+    async def current_session():
+        from winsdk.windows.media.control import (
+            GlobalSystemMediaTransportControlsSessionManager as MediaManager,
+        )
+        manager = await MediaManager.request_async()
+        return manager.get_current_session()
+
     async def _async_get_media(self) -> Optional[MediaInfo]:
         """Async implementation of media detection via SMTC."""
         try:
             from winsdk.windows.media.control import (
-                GlobalSystemMediaTransportControlsSessionManager as MediaManager,
-            )
-            from winsdk.windows.media.control import (
                 GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
             )
-
-            # Request the session manager
-            manager = await MediaManager.request_async()
-            session = manager.get_current_session()
+            session = await self.current_session()
 
             if session is None:
                 return None
@@ -349,6 +351,25 @@ class MediaHandler(QObject):
         self._poll_timer.stop()
         self._position_timer.stop()
 
+    def control_playback(self, action: str) -> bool:
+        """Target the current session without sharing the polling thread's loop."""
+        method = {
+            "previous": "try_skip_previous_async",
+            "play_pause": "try_toggle_play_pause_async",
+            "next": "try_skip_next_async",
+        }.get(action)
+        if not method or not self._smtc.available:
+            return False
+
+        async def dispatch():
+            session = await self._smtc.current_session()
+            return session is not None and bool(await getattr(session, method)())
+
+        try:
+            return asyncio.run(dispatch())
+        except (Exception, asyncio.CancelledError):
+            return False
+
     def set_poll_interval(self, interval_ms: int):
         """Change the polling interval."""
         self._poll_interval = interval_ms
@@ -466,6 +487,7 @@ class MediaHandler(QObject):
             if self._current_media is not None:
                 self._current_media = None
                 self._is_playing = False
+                self._was_playing = False
                 self.playback_changed.emit(False)
                 self.status_message.emit("No music detected")
             return

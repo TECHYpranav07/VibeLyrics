@@ -16,7 +16,7 @@ Run:
 
 import sys
 import os
-import threading
+import time
 
 
 def resource_path(relative_path: str) -> str:
@@ -28,7 +28,7 @@ def resource_path(relative_path: str) -> str:
         base_path = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_path, relative_path)
 
-from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QFileDialog
 from PyQt6.QtCore import QTimer, Qt, QObject, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QIcon, QPixmap, QImage, QPainter, QColor, QAction, QFont, QLinearGradient, QBrush
 
@@ -36,7 +36,7 @@ from overlay import OverlayWindow
 from settings import SettingsPanel, SettingsManager
 from spotify_handler import MediaHandler, MediaInfo
 from lyrics_fetcher import LyricsFetcher, LyricsResult
-from lrc_parser import SyncEngine, parse_lrc, parse_plain_lyrics
+from lrc_parser import SyncEngine, parse_lrc, parse_plain_lyrics, load_local_lrc_file
 
 
 # ──────────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ class SystemTray:
         self._tray.setToolTip("VibeLyrics — Floating Lyrics Overlay")
 
         # Context menu
-        menu = QMenu()
+        self._menu = menu = QMenu()
         menu.setStyleSheet("""
             QMenu {
                 background: rgb(25, 25, 40);
@@ -216,6 +216,12 @@ class SystemTray:
         settings_action = QAction("⚙  Settings", menu)
         settings_action.triggered.connect(self._app.show_settings)
         menu.addAction(settings_action)
+        menu.addAction("Retry Lyrics", self._app._retry_current_track)
+        menu.addAction("Open Local .lrc...", self._app._open_local_lrc)
+        self.romanization_action = menu.addAction("Romanization (Aa)")
+        self.romanization_action.setCheckable(True)
+        self.romanization_action.triggered.connect(self._app._set_romanization)
+        menu.addAction("Toggle Click-through", self._app.toggle_click_through)
 
         mini_action = QAction("📏  Mini Mode", menu)
         mini_action.triggered.connect(self._app.toggle_mini_mode)
@@ -297,6 +303,7 @@ class VibeLyricsApp:
         self._settings_panel = SettingsPanel(self._settings_manager)
         # ── Backend ──
         self._media_handler = MediaHandler(poll_interval_ms=500)
+        self._overlay.media_handler = self._media_handler
         self._lyrics_fetcher = LyricsFetcher()
         self._sync_engine = SyncEngine()
 
@@ -304,6 +311,9 @@ class VibeLyricsApp:
         self._current_track = None   # Current MediaInfo
         self._current_track_key = None # Used for saving track-specific offsets
         self._click_through = False
+        self._track_overrides = {}
+        self._pending_local = None
+        self._translation_enabled = False
 
         # ── App icon ──
         self._icon = create_app_icon()
@@ -322,6 +332,9 @@ class VibeLyricsApp:
         # ── Wire up signals ──
         self._connect_signals()
 
+        from studio import Studio
+        self._overlay.studio = Studio(self)
+
         # ── Apply initial settings ──
         self._apply_settings(self._settings_manager.all)
 
@@ -337,6 +350,14 @@ class VibeLyricsApp:
         self._lyrics_fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._lyrics_fetcher.error_occurred.connect(self._on_lyrics_error)
 
+        self._lyrics_fetcher.romanization_ready.connect(self._on_romanization_ready)
+        self._overlay.romanization_toggled.connect(self._set_romanization)
+        self._overlay.search_requested.connect(self._search_current_track)
+        self._overlay.open_lrc_requested.connect(self._open_local_lrc)
+        self._overlay.retry_requested.connect(self._retry_current_track)
+        self._overlay.first_run_dismissed.connect(
+            lambda: self._settings_manager.set("first_run_completed", True))
+
         # Settings panel → apply settings
         self._settings_panel.settings_changed.connect(self._apply_settings)
         self._settings_panel.manual_search.connect(self._on_manual_search)
@@ -347,7 +368,7 @@ class VibeLyricsApp:
         self._overlay.lyric_line_clicked.connect(self.adjust_track_offset)
 
     def start(self):
-        """Start the application — launches silently in system tray."""
+        """Start in the tray and introduce the overlay on first use."""
         print("=" * 50)
         print("  VibeLyrics v1.0")
         print("  Floating Lyrics Overlay")
@@ -357,9 +378,9 @@ class VibeLyricsApp:
         print("  Mode: Starting minimized to system tray")
         print("=" * 50)
 
-        # DON'T show overlay on startup — it lives in the tray
-        # Overlay will auto-appear when music starts playing
         self._overlay.show_idle()
+        if not self._settings_manager.get("first_run_completed", False):
+            self._overlay.show_first_run_tip()
 
         # Start system tray and show startup notification
         self._tray.show()
@@ -391,15 +412,17 @@ class VibeLyricsApp:
         print(f"[App] Song changed: {media_info.artist} - {media_info.title}")
 
         self._current_track = media_info
+        if media_info.source == "manual":
+            # Manual mode has no SMTC position sample to initialize its clock.
+            self._media_handler._last_position_ms = 0
+            self._media_handler._last_position_time = time.time()
         
         # Generate a unique key for the song to store its offset
         self._current_track_key = f"{media_info.artist} - {media_info.title}" if media_info.artist else media_info.title
         self._settings_panel.set_current_track(self._current_track_key)
 
-        # Clear old lyrics
-        self._sync_engine.clear()
-        self._overlay.update_lyrics(self._sync_engine.get_context(0))
-        self._overlay.set_lyrics_list([], False)
+        if media_info.is_valid:
+            self._overlay.dismiss_first_run_tip()
 
         # Dynamic cover art theming
         if self._settings_manager.get("dynamic_theme", True) and hasattr(media_info, 'thumbnail_bytes') and media_info.thumbnail_bytes:
@@ -415,13 +438,11 @@ class VibeLyricsApp:
         if not self._overlay.manually_hidden and not self._overlay.isVisible():
             self._overlay.show()
 
-        # Fetch new lyrics
-        self._lyrics_fetcher.fetch_lyrics_direct(
-            title=media_info.title,
-            artist=media_info.artist,
-            album=media_info.album,
-            duration=media_info.duration_ms / 1000.0 if media_info.duration_ms else 0,
-        )
+        if self._pending_local is not None:
+            local, self._pending_local = self._pending_local, None
+            self._apply_local_lyrics(*local)
+        else:
+            self._load_current_track()
 
         # Update tray tooltip
         self._tray.set_tooltip(f"VibeLyrics — {media_info.artist} – {media_info.title}")
@@ -470,9 +491,13 @@ class VibeLyricsApp:
     def _on_playback_changed(self, is_playing: bool):
         """Called when play/pause state changes."""
         if not is_playing:
+            if self._current_track and self._current_track.source == "manual":
+                return
+            # The app retains the last track even after the session disappears.
+            if self._media_handler._current_media is None:
+                self._overlay.auto_hide_idle()
+                return
             self._overlay.set_status("⏸ Paused")
-            # Auto-hide overlay after a short delay when paused
-            self._overlay.auto_hide_idle()
         else:
             if self._current_track:
                 self._overlay.set_status(
@@ -482,71 +507,132 @@ class VibeLyricsApp:
                 if not self._overlay.manually_hidden and not self._overlay.isVisible():
                     self._overlay.show()
 
+    def _load_current_track(self, bypass_cache=False):
+        track = self._current_track
+        if not track:
+            return
+        override = self._track_overrides.get(self._current_track_key, {}) if self._has_live_track() else {}
+        if "local" in override:
+            self._apply_local_lyrics(*override["local"])
+            return
+        self._sync_engine.clear()
+        self._overlay.update_lyrics(self._sync_engine.get_context(0))
+        self._overlay.set_lyrics_list([], False)
+        title, artist = override.get("search", (track.title, track.artist))
+        self._lyrics_fetcher.fetch_lyrics_direct(
+            title, artist, "" if override else track.album,
+            (track.duration_ms or 0) / 1000, bypass_cache=bypass_cache)
+
+    def _display_lines(self, lines, synced, label):
+        self._sync_engine.load_lyrics(lines, synced)
+        self._overlay.set_lyrics_list(lines, synced)
+        self._overlay.set_status(label)
+        self._sync_tick(force=True)
+
     def _on_lyrics_ready(self, result: LyricsResult):
-        """Called when lyrics are fetched from LRCLIB."""
-        print(f"[App] Lyrics ready: synced={result.is_synced}, match='{result.title}' by '{result.artist}'")
-
-        if result.is_synced and result.synced_lyrics:
-            lines = parse_lrc(result.synced_lyrics)
-            # Map translations if present
-            if getattr(result, "translations", None):
-                for line in lines:
-                    line_s = line.text.strip()
-                    if line_s in result.translations:
-                        line.translation = result.translations[line_s]
-            self._sync_engine.load_lyrics(lines, is_synced=True)
-            self._overlay.set_lyrics_list(lines, is_synced=True)
-
-            # Show playing status
-            if self._current_track:
-                self._overlay.set_status(f"♫ {self._current_track.artist} — {self._current_track.title}")
-            else:
-                self._overlay.set_status(f"♫ {result.artist} — {result.title}")
-
-            # Immediately refresh display
-            self._sync_tick()
-        elif result.plain_lyrics:
+        lines = parse_lrc(result.synced_lyrics) if result.is_synced else []
+        synced = bool(lines)
+        if not lines:
             lines = parse_plain_lyrics(result.plain_lyrics)
-            # Map translations if present
-            if getattr(result, "translations", None):
-                for line in lines:
-                    line_s = line.text.strip()
-                    if line_s in result.translations:
-                        line.translation = result.translations[line_s]
-            self._sync_engine.load_lyrics(lines, is_synced=False)
-            self._overlay.set_lyrics_list(lines, is_synced=False)
-            self._overlay.show_plain_lyrics_message()
-            self._sync_tick()
-        else:
-            self._overlay.show_no_lyrics(result.title, result.artist)
+        if not lines:
+            self._overlay.show_no_lyrics(result.title, result.artist, result.error_kind)
+            return
+        for line in lines:
+            line.translation = result.translations.get(line.text)
+        label = " — ".join(filter(None, (result.artist, result.title)))
+        self._display_lines(lines, synced, f"♫ {label}" if synced else f"Plain lyrics · {label}")
+        if self._translation_enabled:
+            self._request_romanization()
+
+    def _request_romanization(self):
+        missing = [line.text for line in self._sync_engine.lines if not line.translation]
+        if missing:
+            self._lyrics_fetcher.request_romanization(missing)
+
+    def _on_romanization_ready(self, translations):
+        if self._translation_enabled:
+            for line in self._sync_engine.lines:
+                if line.text in translations:
+                    line.translation = translations[line.text]
+            self._overlay.update_translations(translations)
+
+    def _set_romanization(self, enabled: bool):
+        changed = enabled != self._translation_enabled
+        self._translation_enabled = enabled
+        if self._settings_manager.get("translation_enabled") != enabled:
+            self._settings_manager.set("translation_enabled", enabled)
+        self._lyrics_fetcher.set_romanization_enabled(enabled)
+        self._settings_panel.set_romanization_checked(enabled)
+        self._tray.romanization_action.setChecked(enabled)
+        self._overlay.set_romanization_checked(enabled)
+        self._overlay.set_translation_enabled(enabled)
+        if changed and enabled:
+            self._request_romanization()
 
     def _on_lyrics_error(self, error: str):
-        """Called when lyrics fetch fails."""
-        print(f"[App] Lyrics error: {error}")
         if self._current_track:
-            self._overlay.show_no_lyrics(
-                self._current_track.title, self._current_track.artist
-            )
+            self._overlay.show_no_lyrics(self._current_track.title, self._current_track.artist,
+                                         self._lyrics_fetcher.last_error_kind)
         self._overlay.set_status(f"⚠ {error}")
 
-    def _on_manual_search(self, title: str, artist: str):
-        """Handle manual search from settings panel."""
-        print(f"[App] Manual search: {artist} - {title}")
+    def _search_current_track(self):
+        self.show_settings()
+        track = self._current_track
+        self._settings_panel.prefill_search(track.title if track else "", track.artist if track else "")
 
-        # set_manual_song emits song_changed, which starts the fetch.
-        self._media_handler.set_manual_song(title, artist)
+    def _has_live_track(self):
+        media = self._media_handler._current_media
+        return media is not None and media.source == "smtc"
+
+    def _on_manual_search(self, title: str, artist: str):
+        if self._has_live_track():
+            self._track_overrides[self._current_track_key] = {"search": (title, artist)}
+            self._load_current_track(bypass_cache=True)
+        else:
+            self._media_handler.set_manual_song(title, artist)
+
+    def _open_local_lrc(self):
+        path, _ = QFileDialog.getOpenFileName(None, "Open Local Lyrics", "", "Lyrics Files (*.lrc *.txt)")
+        if not path:
+            return
+        lines, synced, error = load_local_lrc_file(path)
+        if error:
+            self._overlay.manually_hidden = False
+            self._overlay.show()
+            if self._overlay._is_mini_mode:
+                self._overlay.toggle_mini_mode()
+            self._overlay.set_status(f"⚠ {error}")
+            return
+        label = os.path.basename(path)
+        if self._has_live_track():
+            self._track_overrides[self._current_track_key] = {"local": (lines, synced, label)}
+            self._apply_local_lyrics(lines, synced, label)
+        else:
+            # set_manual_song emits song_changed synchronously. Skip online lookup.
+            self._pending_local = (lines, synced, label)
+            self._media_handler.set_manual_song(os.path.splitext(label)[0])
+
+    def _apply_local_lyrics(self, lines, is_synced, label):
+        self._lyrics_fetcher.invalidate_requests()
+        self._display_lines(lines, is_synced, f"Local · {label}")
+
+    def _retry_current_track(self):
+        self._track_overrides.pop(self._current_track_key, None)
+        self._load_current_track(bypass_cache=True)
 
     def _on_manual_clear(self):
-        """Exit manual lyric mode and resume media auto-detection."""
-        print("[App] Manual search cleared. Resuming auto-detection...")
-        self._lyrics_fetcher.invalidate_requests()
-        self._media_handler.clear_manual()
+        self._track_overrides.pop(self._current_track_key, None)
+        if self._has_live_track():
+            self._load_current_track()
+        else:
+            self._lyrics_fetcher.invalidate_requests()
+            self._media_handler.clear_manual()
 
     # ──────────────────────────────────────────────────────────
     # Sync Timer (50ms tick)
     # ──────────────────────────────────────────────────────────
 
-    def _sync_tick(self):
+    def _sync_tick(self, force=False):
         """
         Called every 50ms to update the lyric display.
         
@@ -558,33 +644,23 @@ class VibeLyricsApp:
             return
 
         if not self._sync_engine.is_synced:
-            # For plain lyrics, just show the first few lines
-            context = self._sync_engine.get_context(0)
-            self._overlay.update_lyrics(context)
+            if force:
+                self._overlay.update_lyrics(self._sync_engine.get_context(0))
             return
 
-        # Get estimated position (interpolated between polls)
-        # We rely on position_updated signal, but also read it here
-        if self._current_track and self._media_handler._is_playing:
-            import time
-            elapsed = (time.time() - self._media_handler._last_position_time) * 1000
-            position_ms = int(self._media_handler._last_position_ms + elapsed)
-
-            # Apply hybrid sync offset
-            global_offset = self._settings_manager.get("global_offset_ms", 0)
-            track_offsets = self._settings_manager.get("song_offsets", {})
-            track_offset = track_offsets.get(self._current_track_key, 0) if self._current_track_key else 0
-            
-            adjusted_position = max(0, position_ms + global_offset + track_offset)
-
-            # Check if the active line changed (to trigger animation only on change)
-            if self._sync_engine.has_line_changed(adjusted_position):
-                context = self._sync_engine.get_context(adjusted_position)
-                self._overlay.update_lyrics(context)
-            else:
-                # Update karaoke progress smoothly even if line hasn't changed
-                context = self._sync_engine.get_context(adjusted_position)
-                self._overlay.update_karaoke_progress(context.progress)
+        position_ms = self._media_handler._last_position_ms
+        if self._media_handler._is_playing:
+            position_ms += int((time.time() - self._media_handler._last_position_time) * 1000)
+        elif not force:
+            return
+        offsets = self._settings_manager.get("song_offsets", {})
+        adjusted = max(0, position_ms + self._settings_manager.get("global_offset_ms", 0)
+                       + offsets.get(self._current_track_key, 0))
+        context = self._sync_engine.get_context(adjusted)
+        if self._sync_engine.has_line_changed(adjusted) or force:
+            self._overlay.update_lyrics(context)
+        else:
+            self._overlay.update_karaoke_progress(context.progress)
 
     # ──────────────────────────────────────────────────────────
     # Settings Application
@@ -603,23 +679,13 @@ class VibeLyricsApp:
         self._overlay.set_always_on_top(settings.get("always_on_top", True))
         self._overlay.set_auto_hide(settings.get("auto_hide", True))
 
-        # Check if translation setting changed
-        old_trans = getattr(self, "_translation_enabled", None)
-        new_trans = settings.get("translation_enabled", True)
-        self._translation_enabled = new_trans
-        self._overlay.set_translation_enabled(new_trans)
+        for button in getattr(self._overlay, "transport", ()):
+            button.setVisible(settings.get("transport", True))
+        if hasattr(self._overlay, "studio"):
+            self._overlay.studio.faded = None
 
-        if old_trans is not None and old_trans != new_trans:
-            # Clear cache and re-fetch currently playing song's lyrics
-            self._lyrics_fetcher.clear_cache()
-            if self._current_track:
-                print("[App] Translation setting changed. Re-fetching lyrics...")
-                self._lyrics_fetcher.fetch_lyrics_direct(
-                    title=self._current_track.title,
-                    artist=self._current_track.artist,
-                    album=self._current_track.album,
-                    duration=self._current_track.duration_ms / 1000.0 if self._current_track.duration_ms else 0,
-                )
+        self._lyrics_fetcher.set_secondary_provider_enabled(settings.get("secondary_provider_enabled", False))
+        self._set_romanization(settings.get("translation_enabled", True))
 
         # Check dynamic theme setting
         if not settings.get("dynamic_theme", True):
@@ -636,7 +702,7 @@ class VibeLyricsApp:
             self._overlay.set_click_through(click_through)
 
         # Force immediate visual update on settings change (e.g. alignment or offsets)
-        self._sync_tick()
+        self._sync_tick(force=True)
 
     # ──────────────────────────────────────────────────────────
     # Public Actions (called by shortcuts / tray / settings)
@@ -700,7 +766,6 @@ class VibeLyricsApp:
             return
 
         # Get current playback position
-        import time
         if self._media_handler._is_playing:
             elapsed = (time.time() - self._media_handler._last_position_time) * 1000
             position_ms = int(self._media_handler._last_position_ms + elapsed)
@@ -736,6 +801,7 @@ class VibeLyricsApp:
         self._click_through = not self._click_through
         self._overlay.set_click_through(self._click_through)
         self._settings_manager.set("click_through", self._click_through)
+        self._settings_panel.set_click_through_checked(self._click_through)
 
     def quit(self):
         """Clean up and quit the application."""

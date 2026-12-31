@@ -32,7 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['C:\\Users\\ASUS\\.gemini\\antigravity\\scratch\\VibeLyrics\\assets\\icon.ico'],
+    icon=['C:/Users/ASUS/.gemini/antigravity/scratch/VibeLyrics/assets/icon.ico'],
 )
 coll = COLLECT(
     exe,

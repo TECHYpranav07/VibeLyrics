@@ -49,7 +49,7 @@ class LyricContext:
 # ──────────────────────────────────────────────────────────────
 
 _LRC_TIMESTAMP_RE = re.compile(
-    r'\[(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?\]'
+    r'\[(\d{1,3}):([0-5]\d)(?:\.(\d{2,3}))?\]'
 )
 
 # Metadata tags to skip (e.g., [ar:Artist], [ti:Title])
@@ -139,6 +139,43 @@ def parse_lrc(lrc_text: str) -> list[LyricLine]:
         lines[-1].duration_ms = 5000
 
     return lines
+
+
+def load_local_lrc_file(file_path: str) -> tuple[list[LyricLine], bool, str]:
+    """Read bounded local text. Only local imports consume the file offset."""
+    limit = 1024 * 1024
+    try:
+        with open(file_path, "rb") as stream:
+            data = stream.read(limit + 1)
+    except (OSError, ValueError) as exc:
+        return [], False, f"Cannot read lyrics file: {exc}"
+    if len(data) > limit:
+        return [], False, "Lyrics file exceeds the 1 MB limit."
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    try:
+        text = data.decode(encoding)
+    except UnicodeError:
+        return [], False, "Use UTF-8 or UTF-16 with a BOM."
+    if re.search(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", text):
+        return [], False, "Binary files are not supported."
+
+    offset_tag = re.compile(r"\[offset:\s*([+-]?\d{1,12})\s*\]", re.I)
+    match = offset_tag.search(text)
+    text = offset_tag.sub("", text)
+    lines = parse_lrc(text)
+    if lines:
+        if match:
+            offset = int(match[1])
+            for line in lines:
+                line.timestamp_ms = max(0, line.timestamp_ms + offset)
+            for current, following in zip(lines, lines[1:]):
+                current.duration_ms = following.timestamp_ms - current.timestamp_ms
+        return lines, True, ""
+
+    plain = "\n".join(line for line in text.splitlines()
+                      if not _LRC_META_RE.match(line.strip()))
+    lines = parse_plain_lyrics(_LRC_TIMESTAMP_RE.sub("", plain))
+    return lines, False, "" if lines else "No valid lyrics found in file."
 
 
 def parse_plain_lyrics(plain_text: str) -> list[LyricLine]:
@@ -296,6 +333,11 @@ class SyncEngine:
         changed = index != self._last_index
         self._last_index = index
         return changed
+
+    @property
+    def lines(self) -> tuple[LyricLine, ...]:
+        """Expose current line objects without allowing reordering."""
+        return tuple(self._lines)
 
     def get_line_at_index(self, index: int) -> Optional[LyricLine]:
         """Get a specific line by index (for plain lyrics scrolling)."""

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QComboBox, QCheckBox, QGroupBox, QFormLayout,
     QColorDialog, QApplication, QScrollArea, QFrame,
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QPropertyAnimation, QEasingCurve
+from PyQt6.QtCore import Qt, QSignalBlocker, pyqtSignal, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QLinearGradient, QBrush, QPen, QFont, QIcon
 
 
@@ -65,6 +65,15 @@ DEFAULT_SETTINGS = {
     "song_offsets": {},
     "dynamic_theme": True,
     "translation_enabled": True,
+    "fade_hover": True,
+    "snap": True,
+    "remember_app": False,
+    "auto_mini": False,
+    "transport": True,
+    "looks": {},
+    "positions": {},
+    "secondary_provider_enabled": False,
+    "first_run_completed": False,
 }
 
 
@@ -292,7 +301,9 @@ class SettingsPanel(QWidget):
 
         # Build UI
         self._build_ui()
+        self._loading = True
         self._load_values()
+        self._loading = False
 
     def _build_ui(self):
         """Construct the settings panel layout."""
@@ -300,7 +311,7 @@ class SettingsPanel(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
 
         # Scroll area for all settings
-        scroll = QScrollArea()
+        self._scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
@@ -433,6 +444,16 @@ class SettingsPanel(QWidget):
         self._chk_translation = QCheckBox("Romanize lyrics (Romaji, Pinyin, etc.)")
         self._chk_translation.stateChanged.connect(self._on_toggle)
         beh_layout.addWidget(self._chk_translation)
+        privacy = QLabel("When enabled, non-Latin lyric lines are sent to Google Translate for transliteration.")
+        privacy.setWordWrap(True)
+        beh_layout.addWidget(privacy)
+
+        self._chk_secondary = QCheckBox("Experimental: NetEase lyrics fallback (JP/KR/CN)")
+        self._chk_secondary.stateChanged.connect(self._on_toggle)
+        beh_layout.addWidget(self._chk_secondary)
+        note = QLabel("Off by default. Sends track metadata to NetEase over HTTPS only when LRCLIB lacks synced lyrics.")
+        note.setWordWrap(True)
+        beh_layout.addWidget(note)
 
         # Global Offset
         global_row = QHBoxLayout()
@@ -459,6 +480,9 @@ class SettingsPanel(QWidget):
         track_row.addWidget(self._track_offset_slider, stretch=2)
         track_row.addWidget(self._track_offset_label)
         beh_layout.addLayout(track_row)
+
+        from studio import add_preferences
+        add_preferences(self, beh_layout)
 
         behavior.setLayout(beh_layout)
         layout.addWidget(behavior)
@@ -535,8 +559,7 @@ class SettingsPanel(QWidget):
     # Load / Apply Values
     # ──────────────────────────────────────────────────────────
 
-    def _load_values(self):
-        """Load current settings into the UI controls."""
+    def _load_appearance(self):
         s = self._settings
 
         self._font_size_slider.setValue(s.get("font_size", 28))
@@ -544,18 +567,27 @@ class SettingsPanel(QWidget):
         self._current_color = s.get("font_color", "#FFFFFF")
         self._update_color_btn()
 
-        self._overlay_opacity.setValue(int(s.get("overlay_opacity", 0.95) * 100))
-        self._bg_opacity.setValue(int(s.get("bg_opacity", 0.55) * 100))
+        self._overlay_opacity.setValue(round(s.get("overlay_opacity", 0.95) * 100))
+        self._bg_opacity.setValue(round(s.get("bg_opacity", 0.55) * 100))
 
         self._alignment.setCurrentText(s.get("alignment", "center"))
+        with QSignalBlocker(self._chk_dynamic_theme):
+            self._chk_dynamic_theme.setChecked(s.get("dynamic_theme", True))
 
+    def _load_values(self):
+        """Load current settings into the UI controls."""
+        s = self._settings
+        self._load_appearance()
+        for key, check in self.studio_checks.items():
+            with QSignalBlocker(check):
+                check.setChecked(s.get(key, DEFAULT_SETTINGS[key]))
         self._chk_always_top.setChecked(s.get("always_on_top", True))
         self._chk_animations.setChecked(s.get("animations_enabled", True))
         self._chk_click_through.setChecked(s.get("click_through", False))
         self._chk_auto_hide.setChecked(s.get("auto_hide", True))
         self._chk_startup.setChecked(s.get("start_with_windows", False))
-        self._chk_dynamic_theme.setChecked(s.get("dynamic_theme", True))
         self._chk_translation.setChecked(s.get("translation_enabled", True))
+        self._chk_secondary.setChecked(s.get("secondary_provider_enabled", False))
 
         # Global offset
         global_ms = s.get("global_offset_ms", 0)
@@ -565,6 +597,22 @@ class SettingsPanel(QWidget):
         # Track offset (default 0 until a track is set)
         self._track_offset_slider.setValue(0)
         self._track_offset_label.setText("+0.0s")
+
+    def prefill_search(self, title: str, artist: str):
+        self._search_title.setText(title)
+        self._search_artist.setText(artist)
+        self.activateWindow()
+        self._search_title.setFocus()
+        self._search_title.selectAll()
+        self._scroll.ensureWidgetVisible(self._search_title, 0, 160)
+
+    def set_click_through_checked(self, enabled: bool):
+        with QSignalBlocker(self._chk_click_through):
+            self._chk_click_through.setChecked(enabled)
+
+    def set_romanization_checked(self, enabled: bool):
+        with QSignalBlocker(self._chk_translation):
+            self._chk_translation.setChecked(enabled)
 
     def set_current_track(self, track_key: str):
         """Called by main when a new song plays to load its specific offset."""
@@ -632,12 +680,15 @@ class SettingsPanel(QWidget):
         self._emit_settings()
 
     def _on_toggle(self):
+        if self._loading:
+            return
         self._settings.set("always_on_top", self._chk_always_top.isChecked())
         self._settings.set("animations_enabled", self._chk_animations.isChecked())
         self._settings.set("click_through", self._chk_click_through.isChecked())
         self._settings.set("auto_hide", self._chk_auto_hide.isChecked())
         self._settings.set("dynamic_theme", self._chk_dynamic_theme.isChecked())
         self._settings.set("translation_enabled", self._chk_translation.isChecked())
+        self._settings.set("secondary_provider_enabled", self._chk_secondary.isChecked())
         self._emit_settings()
 
     def _on_startup_toggle(self):
@@ -766,7 +817,8 @@ class SettingsPanel(QWidget):
             if x + self.width() > geo.right():
                 # Place to the left instead
                 x = overlay_geometry.left() - self.width() - 20
-            y = max(geo.top(), overlay_geometry.top())
+            x = max(geo.left(), x)
+            y = max(geo.top(), min(overlay_geometry.top(), geo.bottom() - self.height() + 1))
             self.move(x, y)
         self.show()
         self.raise_()

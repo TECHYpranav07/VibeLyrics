@@ -6,6 +6,7 @@ env/
 # PyInstaller build and distribution directories
 build/
 dist/
+packaging/msix/staging/
 
 # Python cache and compiled files
 __pycache__/
@@ -20,3 +21,9 @@ settings.json
 .idea/
 .vscode/
 .env
+
+# Local release archives and promo videos
+promo/
+VibeLyrics_v*.zip
+*.msix
+

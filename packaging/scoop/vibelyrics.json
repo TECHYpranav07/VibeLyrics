@@ -1,0 +1,28 @@
+{
+    "version": "1.2.0",
+    "description": "Your lyrics. Over every window. Free GPLv3 Windows floating lyrics with 1-click Aa romanization (JP/KR/HI/AR/RU/ZH).",
+    "homepage": "https://techypranav07.github.io/VibeLyrics/",
+    "license": "GPL-3.0-only",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/TECHYpranav07/VibeLyrics/releases/download/v1.2.0/VibeLyrics_v1.2.0_Windows.zip",
+            "hash": "0974cd9542520c32259a49a28277676ea148105f7c471a6ea92d94679ada3308"
+        }
+    },
+    "extract_dir": "VibeLyrics",
+    "bin": "VibeLyrics.exe",
+    "shortcuts": [
+        [
+            "VibeLyrics.exe",
+            "VibeLyrics"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/TECHYpranav07/VibeLyrics/releases/download/v$version/VibeLyrics_v$version_Windows.zip"
+            }
+        }
+    }
+}
